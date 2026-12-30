@@ -84,6 +84,26 @@ export function durationLabel(minutes) {
 
 /* ---------- Création et validation d'un jeu ---------- */
 
+/**
+ * Identifiant BoardGameGeek, depuis un nombre ou un lien de fiche
+ * (« https://boardgamegeek.com/boardgame/13/catan » → « 13 »).
+ */
+export function parseBggId(value) {
+  const s = String(value ?? '').trim();
+  if (/^\d{1,9}$/.test(s)) return s;
+  const m = /boardgame(?:expansion)?\/(\d{1,9})(?:\/|$|\?|#)/i.exec(s);
+  return m ? m[1] : '';
+}
+
+/** Lien vers la fiche BoardGameGeek d'un jeu. */
+export const bggUrl = (id) => (id ? `https://boardgamegeek.com/boardgame/${id}` : '');
+
+/** Couverture rangée en fichier sur le NAS : « covers/<empreinte>.jpg ». */
+export const COVER_PATH = /^covers\/[a-f0-9]{32}\.(jpg|png|webp|gif)$/;
+
+/** Vrai quand la couverture a été importée (fichier envoyé) plutôt que donnée par une URL. */
+export const isUploadedCover = (image) => /^data:image\//i.test(String(image ?? '')) || COVER_PATH.test(String(image ?? ''));
+
 function newId() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
   return `g-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -144,6 +164,10 @@ export function normalizeGame(input = {}) {
     description: String(input.description ?? '').trim(),
     favorite: toBool(input.favorite),
     played: toBool(input.played),
+    // Facultatifs : identifiant BoardGameGeek, année de sortie, jeu d'exemple installé par Rollup.
+    bggId: parseBggId(input.bggId),
+    year: (() => { const y = toInt(input.year, null); return y && y >= 1800 && y <= 2200 ? y : null; })(),
+    demo: toBool(input.demo),
     createdAt: input.createdAt || now,
     updatedAt: now,
   };
@@ -172,8 +196,18 @@ export function validateGame(input) {
   if (duration > 6000) errors.duration = 'Durée trop élevée (6000 min maximum).';
 
   const img = String(input.image ?? '').trim();
-  if (img && !/^(https?:\/\/|data:image\/)/i.test(img)) {
+  if (img && !/^(https?:\/\/|data:image\/)/i.test(img) && !COVER_PATH.test(img)) {
     errors.image = 'Indique une URL commençant par http(s):// ou importe un fichier.';
+  }
+
+  // Champs facultatifs : vides, ils sont acceptés ; remplis, ils doivent être lisibles.
+  const year = String(input.year ?? '').trim();
+  if (year && !(/^\d{4}$/.test(year) && Number(year) >= 1800 && Number(year) <= 2200)) {
+    errors.year = 'Indique une année sur 4 chiffres (ex. 2019).';
+  }
+  const bgg = String(input.bggId ?? '').trim();
+  if (bgg && !parseBggId(bgg)) {
+    errors.bggId = 'Colle le lien de la fiche (boardgamegeek.com/boardgame/…) ou son numéro.';
   }
   return errors;
 }

@@ -74,6 +74,8 @@
 
 /* ---------- 2. Base ---------- */
 *, *::before, *::after { box-sizing: border-box; }
+/* « hidden » l'emporte toujours, même sur un bouton en inline-flex (ex. « Retirer l'image » sans image). */
+[hidden] { display: none !important; }
 
 html { -webkit-text-size-adjust: 100%; }
 
@@ -647,6 +649,7 @@ button.chip__label { font: inherit; font-size: .85rem; font-weight: 600; }
 .page-head p { margin: 0; color: var(--text-soft); }
 .back-link { display: inline-flex; align-items: center; gap: .3rem; font-size: .88rem; font-weight: 600; color: var(--text-soft); margin-bottom: .6rem; }
 .back-link:hover { color: var(--primary-text); text-decoration: none; }
+.back-link svg { flex: none; width: 18px; height: 18px; fill: currentColor; } /* sans taille, l'icône écrasait le texte sur deux lignes */
 
 .settings-row {
   display: flex; align-items: center; justify-content: space-between;
@@ -656,6 +659,37 @@ button.chip__label { font: inherit; font-size: .85rem; font-weight: 600; }
 .settings-row__text { flex: 1 1 260px; }
 .settings-row__text b { display: block; font-size: .96rem; }
 .settings-row__text span { font-size: .85rem; color: var(--text-soft); }
+
+/* ---------- 10 ter. Collection (0.4.0) : démo, BoardGameGeek ---------- */
+.btn--sm { padding: .42rem .85rem; font-size: .85rem; }
+.btn--sm svg { width: 16px; height: 16px; }
+
+/* Pastille « Démo » sur la carte d'un jeu d'exemple */
+.game-card__demo {
+  position: absolute; top: .55rem; left: .55rem;
+  padding: .18rem .55rem; border-radius: 999px;
+  background: var(--fav-bg); color: var(--text-soft); box-shadow: var(--shadow-sm);
+  font-size: .72rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+}
+
+/* Bandeau de la bibliothèque tant que des jeux de démo y sont */
+.demo-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: .8rem 1rem; flex-wrap: wrap;
+  margin-bottom: 1rem; padding: .75rem .9rem .75rem 1rem;
+  background: var(--primary-soft); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.demo-banner p { margin: 0; flex: 1 1 260px; font-size: .9rem; color: var(--note-text); }
+
+/* Étapes numérotées (import BGG) */
+.steps { margin: 0 0 .4rem; padding-left: 1.3rem; display: grid; gap: .35rem; font-size: .9rem; color: var(--text-soft); }
+.steps b { color: var(--text); }
+.steps a, .detail__bgg { text-decoration: underline; text-underline-offset: .15em; }
+
+.modal__option { margin-top: 1rem; }
+.field__optional { font-weight: 500; color: var(--text-faint); }
+.detail__year { font-weight: 500; color: var(--text-faint); }
+.detail__bgg { display: inline-flex; align-items: center; gap: .25rem; font-weight: 600; }
+.detail__bgg svg { width: 14px; height: 14px; fill: currentColor; }
 
 /* ---------- 10 bis. Thème, dashboard, parties, classement ---------- */
 

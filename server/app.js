@@ -9,8 +9,9 @@ import zlib from 'node:zlib';
 import { validateGame } from '../js/model.js';
 import { validatePlayer, validatePlay } from '../js/history.js';
 import { COLLECTIONS } from './db.js';
+import { COVER_MIME } from './covers.js';
 
-/** Taille maximale d'une requête (les couvertures importées sont en data URL). */
+/** Taille maximale d'une requête (une couverture importée arrive en data URL, avant d'être rangée en fichier). */
 export const BODY_LIMIT = 16 * 1024 * 1024;
 
 const MIME = {
@@ -160,6 +161,34 @@ function serveStatic(req, res, staticDir, pathname) {
   return true;
 }
 
+/* ---------- Couvertures (data/covers) ---------- */
+function serveCover(req, res, db, name) {
+  const file = db.covers.resolve(name);
+  let stat;
+  try { stat = file && fs.statSync(file); } catch { stat = null; }
+  if (!stat?.isFile()) {
+    res.writeHead(404, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-cache' });
+    return res.end('Couverture introuvable.\n');
+  }
+  // Le nom est l'empreinte du contenu : un même nom désigne toujours la même image.
+  const etag = `"${name}"`;
+  const headers = {
+    ...SECURITY_HEADERS,
+    'Content-Type': COVER_MIME[path.extname(name).slice(1)],
+    'Content-Length': stat.size,
+    'Cache-Control': 'public, max-age=31536000, immutable',
+    ETag: etag,
+  };
+  if (req.headers['if-none-match'] === etag) {
+    delete headers['Content-Length'];
+    res.writeHead(304, headers);
+    return res.end();
+  }
+  res.writeHead(200, headers);
+  if (req.method === 'HEAD') return res.end();
+  fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+}
+
 /** Fichiers de l'interface gardés en mémoire (une trentaine, quelques centaines de Ko en tout). */
 const fileCache = new Map();
 
@@ -301,6 +330,10 @@ export function createApp(ctx) {
 
       if (pathname === '/api' || pathname.startsWith('/api/')) {
         return await handleApi(req, res, ctx, pathname);
+      }
+
+      if ((req.method === 'GET' || req.method === 'HEAD') && pathname.startsWith('/covers/')) {
+        return serveCover(req, res, ctx.db, pathname.slice('/covers/'.length));
       }
 
       if ((req.method === 'GET' || req.method === 'HEAD') && serveStatic(req, res, ctx.staticDir, pathname)) return;

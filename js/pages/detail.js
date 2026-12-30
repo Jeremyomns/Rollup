@@ -3,7 +3,7 @@
    ============================================================= */
 
 import { store } from '../store.js';
-import { playersLabel, durationLabel, categoryLabel, complexityLabel, acceptsPlayers } from '../model.js';
+import { playersLabel, durationLabel, categoryLabel, complexityLabel, acceptsPlayers, bggUrl } from '../model.js';
 import { uiState } from '../state.js';
 import { qs, esc, icons, toast, confirmDialog, coverMarkup, badgeCategory, badgeComplexity } from '../ui/dom.js';
 import { navigate } from '../router.js';
@@ -40,12 +40,13 @@ export function renderDetail(root, params) {
           ${badgeComplexity(game)}
           ${game.favorite ? `<span class="badge badge--accent">${icons.star} Favori</span>` : ''}
           <span class="badge ${game.played ? '' : 'badge--outline'}">${game.played ? 'Déjà joué' : 'Jamais joué'}</span>
+          ${game.demo ? '<span class="badge badge--outline" title="Jeu inventé, installé pour découvrir l’appli">Démo</span>' : ''}
           ${current !== null && !compatible ? `<span class="badge badge--outline">Incompatible avec ${current} joueur${current > 1 ? 's' : ''}</span>` : ''}
         </div>
 
-        <h1 style="margin-bottom:.2rem">${esc(game.name)}</h1>
+        <h1 style="margin-bottom:.2rem">${esc(game.name)}${game.year ? ` <span class="detail__year">(${game.year})</span>` : ''}</h1>
         <p style="color:var(--text-faint);font-size:.85rem">
-          Ajouté le ${esc(new Date(game.createdAt).toLocaleDateString('fr-FR'))}
+          ${game.bggId ? `<a class="detail__bgg" href="${esc(bggUrl(game.bggId))}" target="_blank" rel="noopener">Voir sur BoardGameGeek ${icons.external}</a> · ` : ''}Ajouté le ${esc(new Date(game.createdAt).toLocaleDateString('fr-FR'))}
           ${game.updatedAt && game.updatedAt !== game.createdAt
             ? ` · modifié le ${esc(new Date(game.updatedAt).toLocaleDateString('fr-FR'))}` : ''}
         </p>

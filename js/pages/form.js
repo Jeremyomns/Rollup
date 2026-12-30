@@ -3,7 +3,7 @@
    ============================================================= */
 
 import { store, StorageFullError } from '../store.js';
-import { CATEGORIES, COMPLEXITIES, emptyGame, validateGame } from '../model.js';
+import { CATEGORIES, COMPLEXITIES, emptyGame, validateGame, isUploadedCover, bggUrl } from '../model.js';
 import { qs, qsa, esc, icons, toast, coverMarkup } from '../ui/dom.js';
 import { readImageFile } from '../io.js';
 import { navigate } from '../router.js';
@@ -45,7 +45,7 @@ export function renderForm(root, params = {}) {
           <div class="cover-preview" data-role="preview">${coverMarkup(draft.name ? draft : { ...draft, name: draft.name || 'Nouveau jeu' })}</div>
           <div class="cover-editor__fields">
             <label class="visually-hidden" for="image">URL de l'image</label>
-            <input type="url" id="image" name="image" value="${esc(draft.image.startsWith('data:') ? '' : draft.image)}"
+            <input type="url" id="image" name="image" value="${esc(isUploadedCover(draft.image) ? '' : draft.image)}"
                    placeholder="https://… (URL de la couverture)">
             <p class="field__error" data-error="image" hidden></p>
             <p class="field__hint">…ou importe un fichier depuis ton appareil (redimensionné automatiquement).</p>
@@ -92,6 +92,20 @@ export function renderForm(root, params = {}) {
           <select id="complexity" name="complexity">
             ${COMPLEXITIES.map((c) => `<option value="${c.id}" ${draft.complexity === c.id ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}
           </select>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label for="year">Année de sortie <span class="field__optional">(facultatif)</span></label>
+          <input type="text" inputmode="numeric" id="year" name="year" maxlength="4" value="${esc(draft.year ?? '')}" placeholder="Ex. 2019" autocomplete="off">
+          <p class="field__error" data-error="year" hidden></p>
+        </div>
+        <div class="field">
+          <label for="bggId">Fiche BoardGameGeek <span class="field__optional">(facultatif)</span></label>
+          <input type="text" id="bggId" name="bggId" value="${esc(draft.bggId ? bggUrl(draft.bggId) : '')}"
+                 placeholder="https://boardgamegeek.com/boardgame/…" autocomplete="off" spellcheck="false">
+          <p class="field__error" data-error="bggId" hidden></p>
         </div>
       </div>
 
@@ -143,7 +157,8 @@ export function renderForm(root, params = {}) {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      draft.image = await readImageFile(file);
+      // Sur le NAS, l'image devient un fichier : on peut la garder plus nette qu'en mode local.
+      draft.image = store.isShared ? await readImageFile(file, 1000, 0.85) : await readImageFile(file);
       qs('#image', form).value = '';          // une image importée remplace l'URL
       refreshPreview();
       toast('Image importée et redimensionnée.', 'success');
@@ -200,6 +215,8 @@ export function renderForm(root, params = {}) {
       description: data.description,
       favorite: form.querySelector('[name="favorite"]').checked,
       played: form.querySelector('[name="played"]').checked,
+      year: data.year,
+      bggId: data.bggId,
     };
 
     const errors = validateGame(payload);
