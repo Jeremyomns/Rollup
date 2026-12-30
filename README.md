@@ -62,8 +62,11 @@ rollup/
 │       └── settings.js        Paramètres : sauvegarde, import, stockage
 ├── tests/
 │   └── logic.test.mjs         29 tests de la logique métier (filtres, tirage, CSV)
+├── .github/workflows/
+│   └── image.yml              Teste l'image, puis la publie sur ghcr.io à chaque version
 ├── Dockerfile
-├── docker-compose.yml
+├── docker-compose.yml         Compose qui compile l'image (Mac, Dokploy)
+├── docker-compose.nas.yml     Compose à coller dans UGOS (image publiée, rien à compiler)
 └── nginx.conf
 ```
 
@@ -82,6 +85,47 @@ Couvre les bornes des tranches de durée, la combinaison des filtres, la règle
 et les aller-retours CSV / JSON (y compris virgules et guillemets dans les cellules).
 
 ## 4. Déploiement sur le serveur perso
+
+### NAS UGREEN (UGOS Pro), sans terminal
+
+GitHub fabrique l'image Docker et la publie sur `ghcr.io/jeremyomns/rollup`.
+Le NAS se contente de la télécharger : pas de SSH, pas de fichiers à copier.
+
+**Publier une version**
+
+1. Vérifier que la ligne `image:` de [`docker-compose.nas.yml`](docker-compose.nas.yml)
+   porte le numéro de la version à publier (par exemple `0.1.0`).
+2. Sur GitHub : **Releases** → **Draft a new release** → étiquette `v0.1.0`
+   (même numéro, précédé d'un `v`), cible `main` → **Publish release**.
+3. Onglet **Actions** : « Tester et publier l'image » passe au vert en quelques minutes.
+   Le circuit refuse de publier si le numéro de l'étiquette ne correspond pas à celui
+   de `docker-compose.nas.yml`.
+4. **La première fois seulement** : profil GitHub → **Packages** → `rollup` →
+   **Package settings** → **Change visibility** → **Public**. L'image contient le code de
+   l'appli, jamais tes données (elles restent dans ton navigateur).
+
+**Installer sur le NAS**
+
+1. **Centre d'applications** → installer **Docker** si ce n'est pas fait.
+2. **Docker** → **Projet** → **Créer**. Nom : `rollup`. Chemin de stockage : un dossier
+   `docker/rollup` (vide, il ne sert qu'à ranger le projet).
+3. Coller tout le contenu de [`docker-compose.nas.yml`](docker-compose.nas.yml), puis déployer.
+4. Ouvrir `http://IP-DU-NAS:8085` depuis un appareil du même réseau.
+
+Port déjà pris : remplacer `8085:80` par `8086:80` (seul le nombre de gauche change).
+
+**Mettre à jour**
+
+1. Publier la nouvelle version (ci-dessus), avec un nouveau numéro.
+2. **Docker** → **Projet** → `rollup` → **⋯** → **Paramètres** → **Configuration Compose** :
+   changer le numéro à la fin de la ligne `image:`, puis **redéployer**.
+   « Redémarrer » ne suffit pas : il relance l'ancienne image.
+
+Revenir en arrière : remettre l'ancien numéro et redéployer.
+
+**Attention à l'adresse.** La bibliothèque est enregistrée par le navigateur pour une
+adresse donnée. Si l'IP du NAS change, elle semble avoir disparu (elle est restée sous
+l'ancienne adresse). Réserver l'IP du NAS dans la box, et exporter régulièrement en JSON.
 
 ### Docker seul
 
