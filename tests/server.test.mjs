@@ -241,3 +241,55 @@ test('restauration complète : jeux, joueurs et parties d’un bloc, avec sauveg
   assert.equal((await api('/api/library', { method: 'PUT', body: { players: [] } })).status, 400);
   assert.equal((await api('/api/library')).status, 405);
 });
+
+test('révision : avance à chaque écriture, renvoyée par les écritures, stable sinon', async () => {
+  const r0 = (await api('/api/revision')).json.revision;
+  assert.equal((await api('/api/revision')).json.revision, r0, 'une lecture ne change rien');
+  await api('/api/games');
+  assert.equal((await api('/api/revision')).json.revision, r0);
+
+  const put = await api('/api/games/rev-1', { method: 'PUT', body: game({ id: 'rev-1', name: 'Révision' }) });
+  assert.equal(Number(put.headers.get('x-rollup-revision')), r0 + 1, 'l’écriture annonce la nouvelle révision');
+  const del = await api('/api/games/rev-1', { method: 'DELETE' });
+  assert.equal(del.status, 204);
+  assert.equal(Number(del.headers.get('x-rollup-revision')), r0 + 2);
+  await api('/api/meta/seeded', { method: 'PUT', body: { value: true } });
+  assert.equal((await api('/api/revision')).json.revision, r0 + 3);
+  assert.equal((await api('/api/games/absent', { method: 'DELETE' })).status, 404);
+  assert.equal((await api('/api/revision')).json.revision, r0 + 3, 'un refus ne change pas la révision');
+  assert.equal((await api('/api/info')).json.revision, r0 + 3);
+});
+
+test('compression : gzip quand le navigateur l’accepte, au-delà de 1 Ko', async () => {
+  const raw = (url, enc) => new Promise((resolve, reject) => {
+    http.get(base + url, { headers: enc ? { 'Accept-Encoding': enc } : {} }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ res, body: Buffer.concat(chunks) }));
+    }).on('error', reject);
+  });
+  const zlib = await import('node:zlib');
+
+  const css = await raw('/css/styles.css', 'gzip, deflate, br');
+  assert.equal(css.res.headers['content-encoding'], 'gzip');
+  assert.match(css.res.headers.vary, /Accept-Encoding/);
+  const plain = fs.readFileSync(path.join(root, 'css/styles.css'));
+  assert.ok(css.body.length < plain.length / 2, `compressé ${css.body.length} < ${plain.length}`);
+  assert.deepEqual(zlib.gunzipSync(css.body), plain);
+
+  const sans = await raw('/css/styles.css');
+  assert.equal(sans.res.headers['content-encoding'], undefined);
+  assert.equal(sans.body.length, plain.length);
+
+  const png = await raw('/assets/icon-180.png', 'gzip');
+  assert.equal(png.res.headers['content-encoding'], undefined, 'une image PNG n’est pas recompressée');
+  assert.equal(png.res.headers['content-type'], 'image/png');
+
+  const rev = await raw('/api/revision', 'gzip');
+  assert.equal(rev.res.headers['content-encoding'], undefined, 'trop petit pour être compressé');
+
+  for (let i = 0; i < 20; i += 1) await api(`/api/games/z-${i}`, { method: 'PUT', body: game({ id: `z-${i}`, name: `Jeu ${i}` }) });
+  const list = await raw('/api/games', 'gzip');
+  assert.equal(list.res.headers['content-encoding'], 'gzip');
+  assert.ok(JSON.parse(zlib.gunzipSync(list.body)).length >= 20);
+});

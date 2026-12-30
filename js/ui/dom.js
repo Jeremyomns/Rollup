@@ -137,6 +137,56 @@ export function toast(message, type = 'info', duration = 3200) {
   }, duration);
 }
 
+/* ---------- Fenêtres : clavier et focus ---------- */
+
+const PAGE_PARTS = ['.skip-link', '.app-header', '#app', '.tabbar'];
+let focusBeforeModal = null;
+
+/**
+ * Pendant qu'une fenêtre est ouverte, le reste de la page devient inactif (`inert`) :
+ * ni la souris, ni le clavier, ni un lecteur d'écran n'y accèdent.
+ */
+export function lockPage() {
+  if (!focusBeforeModal) focusBeforeModal = document.activeElement;
+  PAGE_PARTS.forEach((sel) => qs(sel)?.setAttribute('inert', ''));
+}
+
+/** Réactive la page et rend le focus à l'élément qui avait ouvert la fenêtre. */
+export function unlockPage() {
+  PAGE_PARTS.forEach((sel) => qs(sel)?.removeAttribute('inert'));
+  const previous = focusBeforeModal;
+  focusBeforeModal = null;
+  if (previous?.isConnected) { previous.focus(); return; }
+  // La page a pu être redessinée entre-temps (une partie enregistrée, par exemple) :
+  // on retrouve le bouton équivalent par son action.
+  const action = previous?.dataset?.action;
+  const twin = action ? qs(`#app [data-action="${CSS.escape(action)}"], .app-header [data-action="${CSS.escape(action)}"]`) : null;
+  (twin ?? qs('#app'))?.focus();
+}
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+
+/** Tab et Maj+Tab tournent à l'intérieur de la fenêtre ouverte, sans en sortir. */
+export function installModalKeyboard() {
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab') return;
+    const modal = qs('#modal-root .modal');
+    if (!modal) return;
+    const items = qsa(FOCUSABLE, modal).filter((el) => el.offsetParent !== null || el === document.activeElement);
+    if (!items.length) return;
+    const first = items[0];
+    const last = items.at(-1);
+    const inside = modal.contains(document.activeElement);
+    if (e.shiftKey && (document.activeElement === first || !inside)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (document.activeElement === last || !inside)) {
+      e.preventDefault();
+      first.focus();
+    }
+  });
+}
+
 /* ---------- Modale de confirmation ---------- */
 export function confirmDialog({
   title,
@@ -162,6 +212,7 @@ export function confirmDialog({
     const close = (value) => {
       document.removeEventListener('keydown', onKey);
       root.innerHTML = '';
+      unlockPage();
       resolve(value);
     };
     const onKey = (e) => { if (e.key === 'Escape') close(false); };
@@ -170,6 +221,7 @@ export function confirmDialog({
     qs('[data-act="cancel"]', root).addEventListener('click', () => close(false));
     qs('.modal', root).addEventListener('click', (e) => { if (e.target.classList.contains('modal')) close(false); });
     document.addEventListener('keydown', onKey);
+    lockPage();
     qs('[data-act="ok"]', root).focus();
   });
 }

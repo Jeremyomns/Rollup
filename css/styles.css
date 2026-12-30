@@ -12,7 +12,7 @@
   --surface-2: #F1F2FA;
   --text: #171A2B;
   --text-soft: #5A5F7A;
-  --text-faint: #8C91AC;
+  --text-faint: #646A88;          /* 4,7:1 sur les fonds clairs (minimum 4,5) */
   --border: #E4E6F2;
 
   /* Couleurs d'action */
@@ -22,7 +22,12 @@
   --accent: #FF6B5B;
   --accent-dark: #E8543F;
   --accent-soft: #FFEDEA;
-  --danger: #DC2E4E;
+  --accent-text: #C2402F;        /* corail lisible comme couleur de texte (5,2:1) */
+  --accent-strong: #CF4436;      /* fond des petits boutons corail, texte blanc (4,6:1) */
+  --accent-strong-hover: #B93A2E;
+  --cta: #F25C4C;                /* grand bouton du tirage : texte blanc de 19 px gras (3,3:1) */
+  --cta-hover: #E04B3B;
+  --danger: #C42443;
   --danger-soft: #FDECEF;
   --success: #0E9F6E;
   --primary-text: #4F46E5;       /* indigo utilisé comme couleur de texte (liens, accents) */
@@ -174,8 +179,8 @@ img { max-width: 100%; display: block; }
 .btn[disabled] { opacity: .5; cursor: not-allowed; }
 .btn--primary { background: var(--primary); color: #fff; }
 .btn--primary:hover { background: var(--primary-dark); }
-.btn--accent { background: var(--accent); color: #fff; }
-.btn--accent:hover { background: var(--accent-dark); }
+.btn--accent { background: var(--accent-strong); color: #fff; }
+.btn--accent:hover { background: var(--accent-strong-hover); }
 .btn--ghost { background: transparent; border-color: var(--border); color: var(--text-soft); }
 .btn--ghost:hover { background: var(--surface-2); color: var(--text); }
 .btn--danger { background: var(--danger-soft); color: var(--danger); }
@@ -279,7 +284,7 @@ button.chip__label { font: inherit; font-size: .85rem; font-weight: 600; }
 .badge--familial   { background: var(--cat-familial-bg);   color: var(--cat-familial-fg); }
 .badge--cartes     { background: var(--cat-cartes-bg);     color: var(--cat-cartes-fg); }
 .badge--autres     { background: var(--cat-autres-bg);     color: var(--cat-autres-fg); }
-.badge--accent     { background: var(--accent-soft); color: var(--accent-dark); }
+.badge--accent     { background: var(--accent-soft); color: var(--accent-text); }
 .badge--outline    { background: transparent; border: 1px solid var(--border); }
 
 /* ---------- 6. Accueil ---------- */
@@ -306,12 +311,12 @@ button.chip__label { font: inherit; font-size: .85rem; font-weight: 600; }
 .btn-draw {
   display: inline-flex; align-items: center; gap: .7rem;
   padding: 1rem 2.1rem; border: 0; border-radius: 999px;
-  background: var(--accent); color: #fff;
-  font: inherit; font-size: 1.1rem; font-weight: 700; cursor: pointer;
+  background: var(--cta); color: #fff;
+  font: inherit; font-size: 1.2rem; font-weight: 700; cursor: pointer;
   box-shadow: 0 14px 30px -10px rgba(255, 107, 91, .75);
   transition: transform var(--t), box-shadow var(--t), background var(--t);
 }
-.btn-draw:hover { background: var(--accent-dark); transform: translateY(-2px); }
+.btn-draw:hover { background: var(--cta-hover); transform: translateY(-2px); }
 .btn-draw:active { transform: translateY(0); }
 .btn-draw[disabled] { background: var(--disabled); box-shadow: none; cursor: not-allowed; transform: none; }
 .btn-draw svg { width: 26px; height: 26px; fill: currentColor; }
@@ -476,7 +481,7 @@ button.chip__label { font: inherit; font-size: .85rem; font-weight: 600; }
 }
 .draw-result__cover { position: relative; border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow); aspect-ratio: 1 / 1; }
 .draw-result__eyebrow {
-  font-size: .76rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--accent);
+  font-size: .76rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--accent-text);
 }
 .draw-result__actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1.2rem; }
 
@@ -490,6 +495,24 @@ button.chip__label { font: inherit; font-size: .85rem; font-weight: 600; }
 .filters__count { font-size: .88rem; color: var(--text-soft); }
 .filters__count b { color: var(--primary-text); }
 .filters__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 1.1rem 1.6rem; }
+
+/* Panneau repliable : le titre est un bouton ; replié, il n'affiche que le résumé des filtres actifs. */
+.filters__toggle {
+  display: inline-flex; align-items: center; gap: .45rem;
+  padding: 0; border: 0; background: none; cursor: pointer;
+  font: inherit; color: inherit;
+}
+.filters__toggle:focus-visible { box-shadow: var(--ring); }
+.filters__badge {
+  display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px;
+  border-radius: 999px; background: var(--primary); color: #fff; font-size: .75rem; font-weight: 800;
+}
+.filters__chevron { width: 22px; height: 22px; fill: var(--text-soft); transition: transform var(--t); }
+.filters.is-open .filters__chevron { transform: rotate(180deg); }
+.filters__summary { display: flex; flex-wrap: wrap; gap: .35rem; }
+.filters.is-open .filters__summary { display: none; }
+.filters:not(.is-open) .filters__grid { display: none; }
+.filters:not(.is-open) .panel__head { margin-bottom: .7rem; }
 
 /* ---------- 8. Grille de la bibliothèque ---------- */
 .library__toolbar {
@@ -712,9 +735,10 @@ a.play__game:hover { color: var(--primary-text); }
   font-size: .82rem; font-weight: 800; color: var(--text-soft); background: var(--surface);
   border: 1px solid var(--border);
 }
-.ranking__rank--1 { background: var(--gold);   border-color: var(--gold);   color: #fff; }
-.ranking__rank--2 { background: var(--silver); border-color: var(--silver); color: #fff; }
-.ranking__rank--3 { background: var(--bronze); border-color: var(--bronze); color: #fff; }
+/* Chiffres foncés sur les médailles : le blanc sur or, argent ou bronze ne se lit pas assez. */
+.ranking__rank--1 { background: var(--gold);   border-color: var(--gold);   color: #1E1A10; }
+.ranking__rank--2 { background: var(--silver); border-color: var(--silver); color: #1E1A10; }
+.ranking__rank--3 { background: var(--bronze); border-color: var(--bronze); color: #1E1A10; }
 .ranking__who { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
 .ranking__who b { font-size: .93rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ranking__who small { font-size: .74rem; color: var(--text-faint); }
@@ -763,7 +787,7 @@ html[data-scheme="dark"] {
   --surface-2: #1F2440;
   --text: #ECEEF8;
   --text-soft: #B0B5D1;
-  --text-faint: #7E85A8;
+  --text-faint: #9097B8;
   --border: #2A3052;
 
   --primary: #6359F0;          /* fond des boutons : contraste suffisant avec le texte blanc */
@@ -774,6 +798,7 @@ html[data-scheme="dark"] {
   --accent: #FF7566;
   --accent-dark: #FF8A7D;
   --accent-soft: rgba(255, 117, 102, .16);
+  --accent-text: #FF8A7D;
   --danger: #FF7A90;
   --danger-soft: rgba(255, 122, 144, .14);
   --gold: #F2B634; --silver: #8E97AB; --bronze: #D08447;

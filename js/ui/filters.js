@@ -8,6 +8,33 @@ import {
   hasActiveFilters,
 } from '../model.js';
 import { esc, icons } from './dom.js';
+import { uiState } from '../state.js';
+
+/* ---------- Panneau replié ou déplié ---------- */
+
+/** Sur téléphone, les filtres sont repliés par défaut ; sur ordinateur, dépliés. */
+const SMALL_SCREEN = '(max-width: 720px)';
+function isOpen() {
+  if (uiState.filtersOpen === null) {
+    uiState.filtersOpen = !(globalThis.matchMedia?.(SMALL_SCREEN)?.matches ?? false);
+  }
+  return uiState.filtersOpen;
+}
+
+/** Libellés courts des filtres actifs, pour le résumé du panneau replié. */
+export function activeFilterLabels(f) {
+  const label = (list, id) => list.find((x) => (x.id ?? x.value) === id)?.label ?? id;
+  const out = [];
+  if (f.players !== null) out.push(f.players >= 8 ? '8 joueurs et +' : `${f.players} joueur${f.players > 1 ? 's' : ''}`);
+  f.durations.forEach((id) => out.push(label(DURATION_BUCKETS, id)));
+  f.categories.forEach((id) => out.push(label(CATEGORIES, id)));
+  f.complexities.forEach((id) => out.push(label(COMPLEXITIES, id)));
+  if (f.played !== 'all') out.push(label(PLAYED_OPTIONS, f.played));
+  if (f.favoritesOnly) out.push('Favoris');
+  return out;
+}
+
+const chevron = '<svg class="filters__chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z"/></svg>';
 
 /* ---------- Fabriques de puces ---------- */
 
@@ -44,10 +71,17 @@ function checkChips(name, options, selected) {
  */
 export function filtersPanel(filters, counts) {
   const active = hasActiveFilters(filters);
+  const open = isOpen();
+  const labels = activeFilterLabels(filters);
   return `
-    <section class="panel filters" aria-label="Filtres">
+    <section class="panel filters ${open ? 'is-open' : ''}" aria-label="Filtres">
       <div class="panel__head">
-        <h2 class="panel__title">Filtres</h2>
+        <h2 class="panel__title">
+          <button type="button" class="filters__toggle" data-action="toggle-filters"
+            aria-expanded="${open}" aria-controls="filters-grid">
+            Filtres${labels.length ? ` <span class="filters__badge">${labels.length}</span>` : ''}${chevron}
+          </button>
+        </h2>
         <div style="display:flex;align-items:center;gap:.8rem;flex-wrap:wrap">
           <span class="filters__count" data-role="count">
             <b>${counts.matching}</b> jeu${counts.matching > 1 ? 'x' : ''} sur ${counts.total}
@@ -58,7 +92,13 @@ export function filtersPanel(filters, counts) {
         </div>
       </div>
 
-      <div class="filters__grid">
+      <div class="filters__summary">
+        ${labels.length
+          ? labels.map((l) => `<span class="badge">${esc(l)}</span>`).join('')
+          : '<span class="field__hint" style="margin:0">Aucun filtre actif.</span>'}
+      </div>
+
+      <div class="filters__grid" id="filters-grid">
         <div class="filters__group">
           <span class="filters__legend">Nombre de joueurs présents</span>
           <div class="chips">${toggleChips('players', PLAYER_OPTIONS, filters.players)}</div>
@@ -131,6 +171,16 @@ export function bindFilters(root, filters, onChange) {
         filters.played = filters.played === raw ? 'all' : raw;
       }
       onChange();
+      return;
+    }
+
+    const toggle = e.target.closest('[data-action="toggle-filters"]');
+    if (toggle) {
+      // Simple bascule d'affichage : pas besoin de redessiner le panneau.
+      uiState.filtersOpen = !isOpen();
+      const panel = toggle.closest('.filters');
+      panel.classList.toggle('is-open', uiState.filtersOpen);
+      toggle.setAttribute('aria-expanded', String(uiState.filtersOpen));
       return;
     }
 

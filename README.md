@@ -105,7 +105,7 @@ Le NAS la télécharge : pas de SSH, pas de code à copier.
 
 1. Le même numéro doit figurer dans `package.json` (`"version"`) et à la fin de la ligne
    `image:` de [`docker-compose.nas.yml`](docker-compose.nas.yml).
-2. Sur GitHub : **Releases** → **Draft a new release** → étiquette `v0.3.0`
+2. Sur GitHub : **Releases** → **Draft a new release** → étiquette `v0.3.1`
    (même numéro, précédé d'un `v`), cible `main` → **Publish release**.
 3. Onglet **Actions** : « Tester et publier l'image » passe au vert en quelques minutes.
    La publication est refusée si les numéros ne concordent pas.
@@ -214,15 +214,17 @@ coopératives comptent dans les parties jouées sans entrer dans les victoires. 
 mois, cette année, depuis toujours. Un joueur qui a des parties ne peut pas être supprimé
 (seulement renommé, et l'historique suit).
 
-**API** (utilisée par l'interface) : `GET /api/info` ; pour chaque collection `games`,
+**API** (utilisée par l'interface) : `GET /api/info`, `GET /api/revision` ; pour chaque collection `games`,
 `players` et `plays` : `GET /api/<collection>`, `PUT /api/<collection>/:id`,
 `DELETE /api/<collection>/:id`, `PUT /api/<collection>` (remplacement complet, précédé d'une
 sauvegarde) ; `PUT /api/library` (restauration complète jeux + joueurs + parties) ;
 `GET /api/meta`, `PUT /api/meta/:clé`, `POST /api/backups`.
 
 **Entre appareils** : chaque modification est enregistrée immédiatement sur le NAS. Un appareil
-resté ouvert récupère les changements des autres en revenant sur son onglet, en changeant de
-page, et toutes les 30 secondes ; l'écran n'est redessiné que si quelque chose a changé.
+resté ouvert vérifie s'il y a du nouveau en revenant sur son onglet, en changeant de page, et
+toutes les 30 secondes. Cette vérification ne coûte que quelques octets (`GET /api/revision`,
+un compteur qui change à chaque écriture) : la bibliothèque n'est retéléchargée que si elle a
+changé, et l'écran n'est redessiné que dans ce cas. L'interface et l'API sont compressées (gzip).
 
 **Mode sombre** : le choix (automatique, clair, sombre) est propre à chaque appareil.
 

@@ -43,6 +43,11 @@ export function openDatabase(dataDir) {
       );`);
   }
   db.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);');
+  // Révision : un compteur qui change à chaque écriture. Les appareils le consultent
+  // (quelques octets) et ne retéléchargent la bibliothèque que s'il a bougé.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS revision (id INTEGER PRIMARY KEY CHECK (id = 1), value INTEGER NOT NULL);
+    INSERT OR IGNORE INTO revision (id, value) VALUES (1, 0);`);
 
   // Requêtes préparées par collection (les noms de table viennent de COLLECTIONS, jamais de l'extérieur).
   const sql = {};
@@ -62,6 +67,10 @@ export function openDatabase(dataDir) {
   const metaSet = db.prepare(`
     INSERT INTO meta (key, value) VALUES (?, ?)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value`);
+
+  const revGet = db.prepare('SELECT value FROM revision WHERE id = 1');
+  const revBump = db.prepare('UPDATE revision SET value = value + 1 WHERE id = 1');
+  const bump = () => { revBump.run(); };
 
   const known = (coll) => {
     if (!Object.hasOwn(COLLECTIONS, coll)) throw new Error(`Collection inconnue : ${coll}`);
@@ -118,11 +127,14 @@ export function openDatabase(dataDir) {
       const existing = q.get.get(id);
       const item = COLLECTIONS[coll]({ ...raw, id, createdAt: existing?.created_at ?? raw.createdAt });
       q.upsert.run(item.id, JSON.stringify(item), item.createdAt, item.updatedAt);
+      bump();
       return item;
     },
 
     remove(coll, id) {
-      return known(coll).remove.run(id).changes > 0;
+      const gone = known(coll).remove.run(id).changes > 0;
+      if (gone) bump();
+      return gone;
     },
 
     count(coll) {
@@ -131,7 +143,11 @@ export function openDatabase(dataDir) {
 
     /** Remplace une collection entière. Atomique. */
     replaceAll(coll, list) {
-      return transaction(() => fill(coll, list));
+      return transaction(() => {
+        const n = fill(coll, list);
+        bump();
+        return n;
+      });
     },
 
     /** Restaure une sauvegarde complète (jeux, joueurs, parties) en une seule opération. */
@@ -139,6 +155,7 @@ export function openDatabase(dataDir) {
       return transaction(() => {
         const counts = {};
         for (const coll of Object.keys(COLLECTIONS)) counts[coll] = fill(coll, library?.[coll]);
+        bump();
         return counts;
       });
     },
@@ -153,6 +170,12 @@ export function openDatabase(dataDir) {
 
     setMeta(key, value) {
       metaSet.run(key, JSON.stringify(value ?? null));
+      bump();
+    },
+
+    /** Numéro de révision actuel des données. */
+    revision() {
+      return revGet.get().value;
     },
 
     /** Taille de la base sur le disque (journal WAL compris). */
