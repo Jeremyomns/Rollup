@@ -61,12 +61,20 @@ function fallbackStyle(name) {
   return `background:linear-gradient(135deg,hsl(${hue} 70% 58%),hsl(${(hue + 42) % 360} 75% 48%))`;
 }
 
-/** Image de couverture, ou dégradé avec initiales si le jeu n'en a pas. */
+/**
+ * Couverture du jeu, toujours visible en entier quel que soit son format
+ * (boîte carrée, portrait ou paysage) : l'image est centrée sans être rognée,
+ * et l'espace restant est rempli par la même image, agrandie et floutée.
+ * Sans image : dégradé avec les initiales du jeu.
+ */
 export function coverMarkup(game) {
   if (game.image) {
-    // Si l'image ne charge pas (URL morte), installCoverFallback() la remplace.
-    return `<img class="cover-img" src="${esc(game.image)}" alt="Couverture de ${esc(game.name)}"
-             loading="lazy" data-initials="${esc(initials(game.name))}" data-fallback-style="${esc(fallbackStyle(game.name))}">`;
+    const src = esc(game.image);
+    // Si l'image ne charge pas (URL morte), installCoverFallback() remplace tout le bloc.
+    return `<div class="cover" data-initials="${esc(initials(game.name))}" data-fallback-style="${esc(fallbackStyle(game.name))}">
+              <img class="cover__backdrop" src="${src}" alt="" aria-hidden="true" loading="lazy" decoding="async">
+              <img class="cover__img cover-img" src="${src}" alt="Couverture de ${esc(game.name)}" loading="lazy" decoding="async">
+            </div>`;
   }
   return `<div class="cover-fallback" role="img" aria-label="Pas de couverture pour ${esc(game.name)}"
             style="${fallbackStyle(game.name)}">${esc(initials(game.name))}</div>`;
@@ -81,14 +89,17 @@ export function installCoverFallback() {
     'error',
     (event) => {
       const img = event.target;
-      if (!(img instanceof HTMLImageElement) || !img.classList.contains('cover-img')) return;
+      if (!(img instanceof HTMLImageElement)) return;
+      const block = img.closest('.cover');
+      if (!block || !block.isConnected) return;
+      const label = block.querySelector('.cover__img')?.alt || 'Couverture indisponible';
       const div = document.createElement('div');
       div.className = 'cover-fallback';
       div.setAttribute('role', 'img');
-      div.setAttribute('aria-label', img.alt || 'Couverture indisponible');
-      div.setAttribute('style', img.dataset.fallbackStyle || '');
-      div.textContent = img.dataset.initials || '?';
-      img.replaceWith(div);
+      div.setAttribute('aria-label', label);
+      div.setAttribute('style', block.dataset.fallbackStyle || '');
+      div.textContent = block.dataset.initials || '?';
+      block.replaceWith(div);
     },
     true
   );
