@@ -2,6 +2,7 @@
    store.js — COUCHE DONNÉES (persistance)
    La logique métier et l'interface ne parlent qu'au `store`.
 
+   Trois collections : jeux (`games`), joueurs (`players`), parties (`plays`).
    Deux adaptateurs, même interface :
    - NAS  : l'API du serveur Rollup (base SQLite), partagée par tous les appareils ;
    - local : LocalStorage, pour ouvrir l'appli sans serveur (python -m http.server).
@@ -9,10 +10,19 @@
    ============================================================= */
 
 import { normalizeGame } from './model.js';
+import {
+  normalizePlayer, validatePlayer, normalizePlay, validatePlay, sortPlayers, sortPlays, winnersFromScores,
+} from './history.js';
 
-const GAMES_KEY = 'rollup.games.v1';
+const KEYS = {
+  games: 'rollup.games.v1',
+  players: 'rollup.players.v1',
+  plays: 'rollup.plays.v1',
+};
 const META_KEY = 'rollup.meta.v1';
 const MIGRATED_KEY = 'rollup.migrated-to-nas.v1';
+const COLLECTIONS = Object.keys(KEYS);
+const NORMALIZE = { games: normalizeGame, players: normalizePlayer, plays: normalizePlay };
 
 /** Erreur « stockage plein » (mode local). */
 export class StorageFullError extends Error {
@@ -24,10 +34,17 @@ export class StorageFullError extends Error {
 
 /** Erreur renvoyée par le NAS, ou NAS injoignable. */
 export class ServerError extends Error {
-  constructor(message) {
+  constructor(message, status = 0) {
     super(message);
     this.name = 'ServerError';
+    this.status = status;
   }
+}
+
+/** Supprimer un élément déjà supprimé (par un autre appareil) n'est pas une erreur. */
+const alreadyGone = (err) => err instanceof ServerError && err.status === 404;
+async function removeQuietly(adapter, coll, id) {
+  try { await adapter.remove(coll, id); } catch (err) { if (!alreadyGone(err)) throw err; }
 }
 
 /* ---------- Adaptateur LocalStorage ---------- */
@@ -50,8 +67,8 @@ function writeLocal(key, value) {
 }
 
 export function createLocalStorageAdapter() {
-  const list = () => {
-    const data = readLocal(GAMES_KEY, []);
+  const list = (coll) => {
+    const data = readLocal(KEYS[coll], []);
     return Array.isArray(data) ? data : [];
   };
 
@@ -59,22 +76,23 @@ export function createLocalStorageAdapter() {
     name: 'local',
     shared: false,
 
-    async load() { return list(); },
+    async list(coll) { return list(coll); },
 
-    async put(game) {
-      const games = list();
-      const i = games.findIndex((g) => g.id === game.id);
-      if (i >= 0) games[i] = game; else games.unshift(game);
-      writeLocal(GAMES_KEY, games);
+    async put(coll, item) {
+      const items = list(coll);
+      const i = items.findIndex((x) => x.id === item.id);
+      if (i >= 0) items[i] = item; else items.unshift(item);
+      writeLocal(KEYS[coll], items);
     },
 
-    async remove(id) { writeLocal(GAMES_KEY, list().filter((g) => g.id !== id)); },
-    async replaceAll(games) { writeLocal(GAMES_KEY, games); },
+    async remove(coll, id) { writeLocal(KEYS[coll], list(coll).filter((x) => x.id !== id)); },
+    async replaceAll(coll, items) { writeLocal(KEYS[coll], items); },
+    async restore(library) { for (const coll of COLLECTIONS) writeLocal(KEYS[coll], library[coll] ?? []); },
     async getMeta() { return readLocal(META_KEY, {}); },
     async setMeta(key, value) { writeLocal(META_KEY, { ...readLocal(META_KEY, {}), [key]: value }); },
 
     async info() {
-      const bytes = new Blob([localStorage.getItem(GAMES_KEY) || '']).size;
+      const bytes = COLLECTIONS.reduce((sum, c) => sum + new Blob([localStorage.getItem(KEYS[c]) || '']).size, 0);
       return { storage: 'local', version: null, bytes, limit: 5 * 1024 * 1024, lastBackup: null };
     },
   };
@@ -97,20 +115,21 @@ export function createApiAdapter(base = 'api/') {
     if (!res.ok) {
       let message = `Le NAS a refusé l'opération (erreur ${res.status}).`;
       try { message = (await res.json()).error || message; } catch { /* réponse non JSON */ }
-      throw new ServerError(message);
+      throw new ServerError(message, res.status);
     }
     return res.status === 204 ? null : res.json();
   }
 
-  const one = (id) => `games/${encodeURIComponent(id)}`;
+  const one = (coll, id) => `${coll}/${encodeURIComponent(id)}`;
 
   return {
     name: 'nas',
     shared: true,
-    load: () => call('games'),
-    put: (game) => call(one(game.id), { method: 'PUT', body: game }),
-    remove: (id) => call(one(id), { method: 'DELETE' }),
-    replaceAll: (games) => call('games', { method: 'PUT', body: { games } }),
+    list: (coll) => call(coll),
+    put: (coll, item) => call(one(coll, item.id), { method: 'PUT', body: item }),
+    remove: (coll, id) => call(one(coll, id), { method: 'DELETE' }),
+    replaceAll: (coll, items) => call(coll, { method: 'PUT', body: { [coll]: items } }),
+    restore: (library) => call('library', { method: 'PUT', body: library }),
     getMeta: () => call('meta'),
     setMeta: (key, value) => call(`meta/${encodeURIComponent(key)}`, { method: 'PUT', body: { value } }),
     info: () => call('info'),
@@ -135,7 +154,7 @@ export async function detectAdapter() {
 
 /* ---------- Jeux restés dans ce navigateur (avant le passage au NAS) ---------- */
 export function legacyLocalGames() {
-  const data = readLocal(GAMES_KEY, []);
+  const data = readLocal(KEYS.games, []);
   return Array.isArray(data) ? data.filter((g) => String(g?.name ?? '').trim()) : [];
 }
 export const legacyAlreadyHandled = () => Boolean(readLocal(MIGRATED_KEY, false));
@@ -146,32 +165,60 @@ export function markLegacyHandled() {
 /* ---------- Store ---------- */
 export function createStore(initialAdapter = null) {
   let adapter = initialAdapter;
-  let games = [];
+  const data = { games: [], players: [], plays: [] };
   let meta = {};
   let ready = false;
   const listeners = new Set();
 
-  const notify = () => listeners.forEach((fn) => fn(games));
-  const sortByCreation = (list) =>
+  const notify = () => listeners.forEach((fn) => fn(data));
+  const byCreation = (list) =>
     [...list].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+
+  async function loadAll() {
+    const [games, players, plays, m] = await Promise.all([
+      adapter.list('games'), adapter.list('players'), adapter.list('plays'), adapter.getMeta(),
+    ]);
+    data.games = byCreation((games ?? []).map(normalizeGame));
+    data.players = sortPlayers((players ?? []).map(normalizePlayer));
+    data.plays = sortPlays((plays ?? []).map(normalizePlay));
+    meta = m ?? {};
+  }
+
+  /** Empreinte légère des données : nombre d'éléments et dernière modification. */
+  function signature() {
+    return COLLECTIONS.map((c) => `${data[c].length}:${data[c].reduce((m, x) => (x.updatedAt > m ? x.updatedAt : m), '')}`)
+      .join('|') + `|${JSON.stringify(meta)}`;
+  }
+
+  /** Ajoute ou remplace un élément en mémoire, après écriture réussie. */
+  function keep(coll, item) {
+    const others = data[coll].filter((x) => x.id !== item.id);
+    if (coll === 'games') data.games = byCreation([item, ...others]);
+    if (coll === 'players') data.players = sortPlayers([...others, item]);
+    if (coll === 'plays') data.plays = sortPlays([item, ...others]);
+  }
 
   return {
     /** Choisit l'adaptateur et charge les données, une seule fois. */
     async init() {
-      if (ready) return games;
+      if (ready) return data.games;
       if (!adapter) adapter = await detectAdapter();
-      games = sortByCreation((await adapter.load()).map(normalizeGame));
-      meta = (await adapter.getMeta()) ?? {};
+      await loadAll();
       ready = true;
-      return games;
+      return data.games;
     },
 
-    /** Relit les données (un autre appareil a pu les modifier). */
+    /**
+     * Relit les données (un autre appareil a pu les modifier).
+     * Ne redessine que si quelque chose a réellement changé.
+     * @returns {Promise<boolean>} vrai si les données ont changé
+     */
     async reload({ silent = false } = {}) {
-      games = sortByCreation((await adapter.load()).map(normalizeGame));
-      meta = (await adapter.getMeta()) ?? {};
-      if (!silent) notify();
-      return games;
+      const before = signature();
+      await loadAll();
+      const changed = signature() !== before;
+      if (changed && !silent) notify();
+      return changed;
     },
 
     subscribe(fn) {
@@ -183,14 +230,15 @@ export function createStore(initialAdapter = null) {
     /** Vrai quand la bibliothèque est sur le NAS, commune à tous les appareils. */
     get isShared() { return Boolean(adapter?.shared); },
 
-    getAll() { return games; },
-    getById(id) { return games.find((g) => g.id === id) ?? null; },
-    count() { return games.length; },
+    /* ================= Jeux ================= */
+    getAll() { return data.games; },
+    getById(id) { return data.games.find((g) => g.id === id) ?? null; },
+    count() { return data.games.length; },
 
     async add(input) {
       const game = normalizeGame({ ...input, id: null, createdAt: new Date().toISOString() });
-      await adapter.put(game);          // on écrit d'abord : en cas d'échec, rien ne change à l'écran
-      games = [game, ...games];
+      await adapter.put('games', game);  // on écrit d'abord : en cas d'échec, rien ne change à l'écran
+      keep('games', game);
       notify();
       return game;
     },
@@ -199,15 +247,15 @@ export function createStore(initialAdapter = null) {
       const current = this.getById(id);
       if (!current) throw new Error('Jeu introuvable.');
       const updated = normalizeGame({ ...current, ...patch, id, createdAt: current.createdAt });
-      await adapter.put(updated);
-      games = games.map((g) => (g.id === id ? updated : g));
+      await adapter.put('games', updated);
+      keep('games', updated);
       notify();
       return updated;
     },
 
     async remove(id) {
-      await adapter.remove(id);
-      games = games.filter((g) => g.id !== id);
+      await removeQuietly(adapter, 'games', id);
+      data.games = data.games.filter((g) => g.id !== id);
       notify();
     },
 
@@ -221,17 +269,17 @@ export function createStore(initialAdapter = null) {
       return g ? this.update(id, { played: !g.played }) : null;
     },
 
-    /** Remplace toute la bibliothèque (import « remplacer », vidage). */
+    /** Remplace tous les jeux (import « remplacer », vidage). L'historique est conservé. */
     async replaceAll(list) {
       const next = list.map(normalizeGame).filter((g) => g.name);
-      await adapter.replaceAll(next);
-      games = sortByCreation(next);
+      await adapter.replaceAll('games', next);
+      data.games = byCreation(next);
       notify();
-      return games;
+      return data.games;
     },
 
     /**
-     * Ajoute une liste sans écraser l'existant. Doublons repérés par nom
+     * Ajoute des jeux sans écraser l'existant. Doublons repérés par nom
      * (sans tenir compte de la casse) et mis à jour.
      */
     async merge(list) {
@@ -239,7 +287,7 @@ export function createStore(initialAdapter = null) {
       // de ce qu'un autre appareil aurait ajouté entre-temps.
       if (adapter.shared) await this.reload({ silent: true });
 
-      let next = [...games];
+      let next = [...data.games];
       let added = 0;
       let updated = 0;
       const byName = new Map(next.map((g) => [g.name.toLowerCase(), g]));
@@ -259,13 +307,106 @@ export function createStore(initialAdapter = null) {
           added += 1;
         }
       }
-      await adapter.replaceAll(next);
-      games = sortByCreation(next);
+      await adapter.replaceAll('games', next);
+      data.games = byCreation(next);
       notify();
       return { added, updated };
     },
 
-    /* ---- Métadonnées (ex. « démo déjà installée ») ---- */
+    /** Restaure une sauvegarde complète (jeux, joueurs, parties). */
+    async restore(library) {
+      const next = {
+        games: (library.games ?? []).map(normalizeGame).filter((g) => g.name),
+        players: (library.players ?? []).map(normalizePlayer).filter((p) => p.name),
+        plays: (library.plays ?? []).map(normalizePlay).filter((p) => p.gameId || p.gameName),
+      };
+      await adapter.restore(next);
+      data.games = byCreation(next.games);
+      data.players = sortPlayers(next.players);
+      data.plays = sortPlays(next.plays);
+      notify();
+      return { games: next.games.length, players: next.players.length, plays: next.plays.length };
+    },
+
+    /* ================= Joueurs ================= */
+    players() { return data.players; },
+    getPlayer(id) { return data.players.find((p) => p.id === id) ?? null; },
+
+    async addPlayer(name) {
+      const player = normalizePlayer({ name });
+      const errors = validatePlayer(player, data.players);
+      if (errors.name) throw new Error(errors.name);
+      await adapter.put('players', player);
+      keep('players', player);
+      notify();
+      return player;
+    },
+
+    async renamePlayer(id, name) {
+      const current = this.getPlayer(id);
+      if (!current) throw new Error('Joueur introuvable.');
+      const updated = normalizePlayer({ ...current, name });
+      const errors = validatePlayer(updated, data.players);
+      if (errors.name) throw new Error(errors.name);
+      await adapter.put('players', updated);
+      keep('players', updated);
+      notify();
+      return updated;
+    },
+
+    /** Nombre de parties d'un joueur (un joueur qui a joué ne peut pas être supprimé). */
+    playCountOf(id) {
+      return data.plays.filter((p) => p.playerIds.includes(id)).length;
+    },
+
+    async removePlayer(id) {
+      const used = this.playCountOf(id);
+      if (used) throw new Error(`Ce joueur figure dans ${used} partie${used > 1 ? 's' : ''} : renomme-le plutôt.`);
+      await removeQuietly(adapter, 'players', id);
+      data.players = data.players.filter((p) => p.id !== id);
+      notify();
+    },
+
+    /* ================= Parties ================= */
+    plays() { return data.plays; },
+    getPlay(id) { return data.plays.find((p) => p.id === id) ?? null; },
+
+    /**
+     * Enregistre une partie (nouvelle si pas d'id). Le nom du jeu est recopié,
+     * le gagnant déduit des points s'il n'a pas été choisi, et le jeu passe en « déjà joué ».
+     */
+    async savePlay(input) {
+      const game = this.getById(input.gameId);
+      const current = input.id ? this.getPlay(input.id) : null;
+      let play = normalizePlay({
+        ...current,
+        ...input,
+        gameName: game?.name ?? input.gameName ?? current?.gameName,
+        createdAt: current?.createdAt,
+      });
+      if (play.mode === 'versus' && !play.winnerIds.length) {
+        play = { ...play, winnerIds: winnersFromScores(play) };
+      }
+      const errors = validatePlay(play);
+      if (Object.keys(errors).length) throw new Error(Object.values(errors)[0]);
+
+      await adapter.put('plays', play);
+      keep('plays', play);
+      if (game && !game.played) {
+        await this.update(game.id, { played: true }); // notifie aussi
+      } else {
+        notify();
+      }
+      return play;
+    },
+
+    async removePlay(id) {
+      await removeQuietly(adapter, 'plays', id);
+      data.plays = data.plays.filter((p) => p.id !== id);
+      notify();
+    },
+
+    /* ================= Métadonnées ================= */
     getMeta(name, fallback = null) {
       return name in meta ? meta[name] : fallback;
     },

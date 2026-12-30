@@ -6,7 +6,7 @@ import { store, StorageFullError, legacyLocalGames, markLegacyHandled } from '..
 import { SEED_GAMES } from '../seed.js';
 import { uiState, resetFilters } from '../state.js';
 import { qs, esc, icons, toast, confirmDialog } from '../ui/dom.js';
-import { toJSON, toCSV, downloadText, timestampedName, parseImport, readTextFile } from '../io.js';
+import { toJSON, toCSV, downloadText, timestampedName, parseImport, parseBackup, readTextFile } from '../io.js';
 import { navigate } from '../router.js';
 
 export function renderSettings(root) {
@@ -101,7 +101,7 @@ export function renderSettings(root) {
         <div class="settings-row">
           <div class="settings-row__text">
             <b>Export JSON</b>
-            <span>Sauvegarde complète et fidèle (images comprises). Format recommandé pour restaurer.</span>
+            <span>Sauvegarde complète et fidèle : jeux (images comprises), joueurs et historique des parties.</span>
           </div>
           <button type="button" class="btn btn--primary" data-action="export-json">${icons.download} Exporter en JSON</button>
         </div>
@@ -152,7 +152,7 @@ export function renderSettings(root) {
           <div class="settings-row__text">
             <b>Vider la bibliothèque</b>
             <span>${store.isShared
-              ? 'Supprime tous les jeux du NAS, pour tous tes appareils. Une sauvegarde est faite juste avant.'
+              ? 'Supprime tous les jeux du NAS, pour tous tes appareils. L’historique des parties est conservé. Une sauvegarde est faite juste avant.'
               : 'Supprime tous les jeux enregistrés dans ce navigateur. Irréversible.'}</span>
           </div>
           <button type="button" class="btn btn--danger" data-action="wipe">${icons.trash} Tout supprimer</button>
@@ -166,7 +166,7 @@ export function renderSettings(root) {
   function bind() {
     qs('[data-action="export-json"]', root).addEventListener('click', () => {
       if (!store.count()) { toast('Rien à exporter : la bibliothèque est vide.', 'error'); return; }
-      downloadText(timestampedName('rollup', 'json'), toJSON(store.getAll()), 'application/json;charset=utf-8');
+      downloadText(timestampedName('rollup', 'json'), toJSON(store.getAll(), { players: store.players(), plays: store.plays() }), 'application/json;charset=utf-8');
       toast('Export JSON téléchargé.', 'success');
     });
 
@@ -184,6 +184,31 @@ export function renderSettings(root) {
       try {
         const text = await readTextFile(file);
         const games = parseImport(text, file.name);
+        const backup = parseBackup(text, file.name);
+
+        // Sauvegarde complète (avec l'historique) : restaurer tout, ou n'ajouter que les jeux.
+        if (backup && (backup.plays.length || backup.players.length)) {
+          const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
+          const restoreAll = await confirmDialog({
+            title: 'Sauvegarde complète détectée',
+            message: `${backup.games.length} jeu${backup.games.length > 1 ? 'x' : ''}, ${plural(backup.players.length, 'joueur')} et ${plural(backup.plays.length, 'partie')}. « Tout restaurer » remplace ta bibliothèque et ton historique actuels (une copie est faite avant sur le NAS). « Ajouter les jeux » n'importe que les jeux.`,
+            confirmLabel: 'Tout restaurer',
+            cancelLabel: 'Ajouter les jeux',
+          });
+          if (restoreAll) {
+            const counts = await store.restore(backup);
+            toast(`Restauré : ${counts.games} jeux, ${counts.players} joueurs, ${counts.plays} parties.`, 'success', 5000);
+            resetFilters();
+            uiState.lastDrawId = null;
+            render();
+            return;
+          }
+          const { added, updated } = await store.merge(games);
+          toast(`${added} ajouté${added > 1 ? 's' : ''}, ${updated} mis à jour.`, 'success');
+          resetFilters();
+          render();
+          return;
+        }
 
         let mode = 'merge';
         if (store.count()) {

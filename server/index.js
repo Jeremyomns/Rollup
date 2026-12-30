@@ -62,7 +62,7 @@ if (!checkDataDir()) {
   /** Sauvegarde quotidienne : au démarrage si la dernière date de plus de 20 h, puis chaque heure on vérifie. */
   const autoBackup = () => {
     try {
-      if (db.count() === 0) return;
+      if (db.isEmpty()) return;
       const last = db.lastBackup('auto');
       if (!last || Date.now() - last.getTime() > DAY - 4 * 60 * 60 * 1000) {
         const file = db.backup('auto');
@@ -80,7 +80,7 @@ if (!checkDataDir()) {
   server.requestTimeout = 60_000;
 
   server.listen(PORT, HOST, () => {
-    console.log(`Rollup ${version} est prête sur le port ${PORT} (${db.count()} jeux, données dans ${DATA_DIR})`);
+    console.log(`Rollup ${version} est prête sur le port ${PORT} (${db.count('games')} jeux, ${db.count('plays')} parties, données dans ${DATA_DIR})`);
   });
 
   const stop = (signal) => {

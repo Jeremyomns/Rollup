@@ -7,6 +7,9 @@ import { playersLabel, durationLabel, categoryLabel, complexityLabel, acceptsPla
 import { uiState } from '../state.js';
 import { qs, esc, icons, toast, confirmDialog, coverMarkup, badgeCategory, badgeComplexity } from '../ui/dom.js';
 import { navigate } from '../router.js';
+import { gameHistory, relativeDay, formatDate } from '../history.js';
+import { openPlayDialog } from '../ui/play-dialog.js';
+import { playList } from '../ui/plays.js';
 
 export function renderDetail(root, params) {
   const game = store.getById(params.id);
@@ -21,6 +24,7 @@ export function renderDetail(root, params) {
     return;
   }
 
+  const history = gameHistory(store.plays(), game.id);
   const current = uiState.filters.players;
   const compatible = acceptsPlayers(game, current);
 
@@ -58,6 +62,7 @@ export function renderDetail(root, params) {
           : '<p style="color:var(--text-faint)">Aucun commentaire personnel pour ce jeu.</p>'}
 
         <div class="detail__actions">
+          <button type="button" class="btn btn--accent" data-action="log-play">${icons.check} On y a joué</button>
           <a class="btn btn--primary" href="#/jeu/${esc(game.id)}/modifier">${icons.edit} Modifier</a>
           <button type="button" class="btn btn--ghost" data-action="favorite">
             ${icons.star} ${game.favorite ? 'Retirer des favoris' : 'Ajouter aux favoris'}
@@ -69,6 +74,19 @@ export function renderDetail(root, params) {
         </div>
       </div>
     </div>
+
+    <section class="panel dash-card" data-role="game-history">
+      <div class="dash-card__head">
+        <h2 class="panel__title">${icons.history} Parties de ce jeu</h2>
+        <span class="field__hint" style="margin:0">${history.count
+          ? `${history.count} partie${history.count > 1 ? 's' : ''} · dernière ${esc(relativeDay(history.lastDate))} (${esc(formatDate(history.lastDate))})`
+          : 'Jamais noté'}</span>
+      </div>
+      ${history.count
+        ? playList(history.plays.slice(0, 8), { players: store.players(), games: store.getAll(), showGame: false })
+        : '<p class="dash-empty">Aucune partie notée pour ce jeu. Appuie sur « On y a joué » après votre prochaine partie.</p>'}
+      ${history.count > 8 ? '<p style="margin:.8rem 0 0"><a href="#/parties">Voir tout l’historique</a></p>' : ''}
+    </section>
   `;
 
   /* ---------- Actions ---------- */
@@ -76,6 +94,11 @@ export function renderDetail(root, params) {
   const safely = (fn) => async () => {
     try { await fn(); } catch (err) { toast(err.message || 'Action impossible.', 'error', 6000); }
   };
+
+  qs('[data-action="log-play"]', root).addEventListener('click', async () => {
+    const saved = await openPlayDialog({ gameId: game.id });
+    if (saved) renderDetail(root, params);
+  });
 
   qs('[data-action="favorite"]', root).addEventListener('click', safely(async () => {
     const updated = await store.toggleFavorite(game.id);

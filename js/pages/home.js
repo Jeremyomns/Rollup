@@ -1,5 +1,7 @@
 /* =============================================================
-   pages/home.js — Accueil : compteurs, filtres, « Trouve-moi un jeu »
+   pages/home.js — Accueil en dashboard
+   - module principal : « Qu'est-ce qu'on sort ce soir ? » (compteurs, tirage, filtres) ;
+   - colonne : dernières parties et classement.
    ============================================================= */
 
 import { store } from '../store.js';
@@ -11,35 +13,60 @@ import {
 import { qs, esc, icons, coverMarkup, emptyState, badgeCategory, badgeComplexity } from '../ui/dom.js';
 import { filtersPanel, bindFilters } from '../ui/filters.js';
 import { rollDice, ROLLING_LABEL } from '../ui/dice.js';
+import { openPlayDialog } from '../ui/play-dialog.js';
+import { playList, rankingMarkup, periodChips } from '../ui/plays.js';
 
 export function renderHome(root) {
   const { filters } = uiState;
 
   /* ---------- Rendu statique de la page ---------- */
   root.innerHTML = `
-    <section class="hero">
-      <h1>Qu'est-ce qu'on sort ce soir ?</h1>
-      <p>Choisis le nombre de joueurs et le temps que vous avez, Rollup s'occupe du reste.</p>
-      <div class="hero__stats">
-        <div class="hero__stat"><b data-role="total">0</b><span>jeux dans la collection</span></div>
-        <div class="hero__stat"><b data-role="matching">0</b><span>jeux correspondant aux filtres</span></div>
-        <div class="hero__stat"><b data-role="favorites">0</b><span>favoris</span></div>
+    <div class="home">
+      <div class="home__main">
+        <section class="hero">
+          <h1>Qu'est-ce qu'on sort ce soir ?</h1>
+          <p>Choisis le nombre de joueurs et le temps que vous avez, Rollup s'occupe du reste.</p>
+          <div class="hero__stats">
+            <div class="hero__stat"><b data-role="total">0</b><span>jeux dans la collection</span></div>
+            <div class="hero__stat"><b data-role="matching">0</b><span>jeux correspondant aux filtres</span></div>
+            <div class="hero__stat"><b data-role="favorites">0</b><span>favoris</span></div>
+          </div>
+        </section>
+
+        <div class="panel draw-zone">
+          <button type="button" class="btn-draw" data-action="draw">
+            ${icons.dice} Trouve-moi un jeu
+          </button>
+          <p class="field__hint" style="margin-top:.7rem" data-role="draw-hint"></p>
+          <div data-role="draw-result"></div>
+        </div>
+
+        <div data-role="filters"></div>
+
+        <p style="text-align:center">
+          <a class="btn btn--ghost" href="#/bibliotheque">Voir toute ma bibliothèque</a>
+        </p>
       </div>
-    </section>
 
-    <div class="panel draw-zone">
-      <button type="button" class="btn-draw" data-action="draw">
-        ${icons.dice} Trouve-moi un jeu
-      </button>
-      <p class="field__hint" style="margin-top:.7rem" data-role="draw-hint"></p>
-      <div data-role="draw-result"></div>
+      <aside class="home__side" aria-label="Activité">
+        <section class="panel dash-card">
+          <div class="dash-card__head">
+            <h2 class="panel__title">${icons.history} Dernières parties</h2>
+            <a class="dash-card__link" href="#/parties">Tout voir</a>
+          </div>
+          <div data-role="recent"></div>
+          <button type="button" class="btn btn--ghost btn--block" data-action="log-play">${icons.plus} Noter une partie</button>
+        </section>
+
+        <section class="panel dash-card">
+          <div class="dash-card__head">
+            <h2 class="panel__title">${icons.trophy} Classement</h2>
+          </div>
+          <div data-role="periods"></div>
+          <div data-role="ranking"></div>
+        </section>
+      </aside>
     </div>
-
-    <div data-role="filters"></div>
-
-    <p style="text-align:center">
-      <a class="btn btn--ghost" href="#/bibliotheque">Voir toute ma bibliothèque</a>
-    </p>
   `;
 
   const filtersHost = qs('[data-role="filters"]', root);
@@ -103,6 +130,7 @@ export function renderHome(root) {
             <div class="draw-result__actions">
               <button type="button" class="btn btn--accent" data-action="redraw">${icons.dice} Un autre jeu</button>
               <a class="btn btn--primary" href="#/jeu/${esc(game.id)}">Voir la fiche</a>
+              <button type="button" class="btn btn--ghost" data-action="played-it">${icons.check} On y a joué</button>
             </div>
           </div>
         </div>
@@ -153,6 +181,9 @@ export function renderHome(root) {
 
   resultHost.addEventListener('click', (e) => {
     if (e.target.closest('[data-action="redraw"]')) draw();
+    if (e.target.closest('[data-action="played-it"]') && uiState.lastDrawId) {
+      openPlayDialog({ gameId: uiState.lastDrawId });
+    }
     if (e.target.closest('[data-action="reset-filters"]')) {
       Object.assign(filters, {
         players: null, durations: [], categories: [], complexities: [],
@@ -175,7 +206,37 @@ export function renderHome(root) {
 
   bindFilters(filtersHost, filters, onFiltersChange);
 
+  /* ---------- Colonne « activité » ---------- */
+  const recentHost = qs('[data-role="recent"]', root);
+  const rankingHost = qs('[data-role="ranking"]', root);
+  const periodsHost = qs('[data-role="periods"]', root);
+
+  function renderActivity() {
+    const plays = store.plays();
+    const ctx = { players: store.players(), games: store.getAll() };
+    recentHost.innerHTML = plays.length
+      ? playList(plays.slice(0, 5), ctx)
+      : '<p class="dash-empty">Aucune partie notée pour l’instant. Après une partie, appuie sur « On y a joué » : elle apparaîtra ici.</p>';
+    periodsHost.innerHTML = periodChips(uiState.rankingPeriod);
+    rankingHost.innerHTML = rankingMarkup({ plays, players: ctx.players, period: uiState.rankingPeriod, limit: 5 });
+  }
+
+  periodsHost.addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-period]');
+    if (!chip) return;
+    uiState.rankingPeriod = chip.dataset.period;
+    renderActivity();
+  });
+  qs('[data-action="log-play"]', root).addEventListener('click', () => openPlayDialog());
+
   /* ---------- Premier affichage ---------- */
   refreshCounters();
   renderFiltersPanel();
+  renderActivity();
+
+  // Le jeu tiré reste affiché quand on revient sur l'accueil ou que les données changent
+  // (une partie notée, par exemple), tant qu'il respecte encore les filtres.
+  const kept = uiState.lastDrawId && store.getById(uiState.lastDrawId);
+  if (kept && matchingGames().some((g) => g.id === kept.id)) renderDraw(kept);
+  else uiState.lastDrawId = null;
 }

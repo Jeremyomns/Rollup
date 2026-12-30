@@ -10,6 +10,17 @@
   <link rel="apple-touch-icon" href="assets/favicon.svg">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="css/styles.css">
+  <script>
+    /* Thème appliqué avant le premier affichage : pas d'éclair blanc en mode sombre.
+       (même logique que js/ui/theme.js) */
+    (function () {
+      var t = 'auto';
+      try { t = localStorage.getItem('rollup.theme') || 'auto'; } catch (e) {}
+      var dark = t === 'dark' || (t === 'auto' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = t;
+      document.documentElement.dataset.scheme = dark ? 'dark' : 'light';
+    })();
+  </script>
 </head>
 <body>
   <a class="skip-link" href="#app">Aller au contenu principal</a>
@@ -40,9 +51,12 @@
       <nav class="nav" aria-label="Navigation principale">
         <a class="nav__link" href="#/" data-route="/">Accueil</a>
         <a class="nav__link" href="#/bibliotheque" data-route="/bibliotheque">Ma bibliothèque</a>
+        <a class="nav__link" href="#/parties" data-route="/parties">Parties</a>
         <a class="nav__link" href="#/ajouter" data-route="/ajouter">Ajouter un jeu</a>
         <a class="nav__link" href="#/parametres" data-route="/parametres">Paramètres</a>
       </nav>
+
+      <button type="button" class="theme-toggle" data-action="theme" aria-label="Changer de thème"></button>
     </div>
   </header>
 
@@ -62,6 +76,10 @@
     <a class="tabbar__link tabbar__link--cta" href="#/ajouter" data-route="/ajouter">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
       <span>Ajouter</span>
+    </a>
+    <a class="tabbar__link" href="#/parties" data-route="/parties">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v2h3v3a4 4 0 0 1-3.7 4 5 5 0 0 1-3.3 2.9V18h3v2H8v-2h3v-3.1A5 5 0 0 1 7.7 12 4 4 0 0 1 4 8V5h3zM6 7v1a2 2 0 0 0 1 1.7V7zm11 0v2.7A2 2 0 0 0 18 8V7z"/></svg>
+      <span>Parties</span>
     </a>
     <a class="tabbar__link" href="#/parametres" data-route="/parametres">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8m8.4 4a8.4 8.4 0 0 1-.1 1.2l2 1.6-1.9 3.3-2.4-1a8.5 8.5 0 0 1-2 1.2l-.4 2.6h-3.8l-.4-2.6a8.5 8.5 0 0 1-2-1.2l-2.4 1L3.7 14.8l2-1.6A8.4 8.4 0 0 1 5.6 12c0-.4 0-.8.1-1.2l-2-1.6 1.9-3.3 2.4 1a8.5 8.5 0 0 1 2-1.2l.4-2.6h3.8l.4 2.6a8.5 8.5 0 0 1 2 1.2l2.4-1 1.9 3.3-2 1.6c.1.4.1.8.1 1.2"/></svg>

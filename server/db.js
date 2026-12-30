@@ -1,20 +1,30 @@
 /* =============================================================
-   server/db.js — Base SQLite de la bibliothèque + sauvegardes
-   Chaque jeu est rangé tel quel (JSON) : la forme d'un jeu est définie
-   une seule fois, dans js/model.js, partagé avec le navigateur.
+   server/db.js — Base SQLite de Rollup + sauvegardes
+   Trois collections : jeux, joueurs, parties. Chaque élément est rangé
+   tel quel (JSON) ; sa forme est définie une seule fois, dans js/model.js
+   et js/history.js, partagés avec le navigateur.
    ============================================================= */
 
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeGame } from '../js/model.js';
+import { normalizePlayer, normalizePlay } from '../js/history.js';
+
+/** Collections connues et leur fonction de normalisation. */
+export const COLLECTIONS = {
+  games: normalizeGame,
+  players: normalizePlayer,
+  plays: normalizePlay,
+};
 
 /** Combien de copies garder dans chaque dossier de sauvegarde. */
 const KEEP = { auto: 14, 'avant-remplacement': 10, manuelle: 30 };
 
 const stamp = (d = new Date()) => {
   const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  // Millisecondes incluses : deux sauvegardes dans la même seconde ne s'écrasent pas.
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${String(d.getMilliseconds()).padStart(3, '0')}`;
 };
 
 export function openDatabase(dataDir) {
@@ -22,34 +32,40 @@ export function openDatabase(dataDir) {
   const backupRoot = path.join(dataDir, 'backups');
   const db = new DatabaseSync(file);
 
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA busy_timeout = 3000;
-    CREATE TABLE IF NOT EXISTS games (
-      id         TEXT PRIMARY KEY,
-      data       TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS meta (
-      key   TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    );
-  `);
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000;');
+  for (const table of Object.keys(COLLECTIONS)) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS ${table} (
+        id         TEXT PRIMARY KEY,
+        data       TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );`);
+  }
+  db.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);');
 
-  const sql = {
-    all: db.prepare('SELECT data FROM games ORDER BY created_at DESC'),
-    get: db.prepare('SELECT data, created_at FROM games WHERE id = ?'),
-    upsert: db.prepare(`
-      INSERT INTO games (id, data, created_at, updated_at) VALUES (?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`),
-    remove: db.prepare('DELETE FROM games WHERE id = ?'),
-    clear: db.prepare('DELETE FROM games'),
-    count: db.prepare('SELECT COUNT(*) AS n FROM games'),
-    metaAll: db.prepare('SELECT key, value FROM meta'),
-    metaSet: db.prepare(`
-      INSERT INTO meta (key, value) VALUES (?, ?)
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value`),
+  // Requêtes préparées par collection (les noms de table viennent de COLLECTIONS, jamais de l'extérieur).
+  const sql = {};
+  for (const table of Object.keys(COLLECTIONS)) {
+    sql[table] = {
+      all: db.prepare(`SELECT data FROM ${table} ORDER BY created_at DESC`),
+      get: db.prepare(`SELECT data, created_at FROM ${table} WHERE id = ?`),
+      upsert: db.prepare(`
+        INSERT INTO ${table} (id, data, created_at, updated_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`),
+      remove: db.prepare(`DELETE FROM ${table} WHERE id = ?`),
+      clear: db.prepare(`DELETE FROM ${table}`),
+      count: db.prepare(`SELECT COUNT(*) AS n FROM ${table}`),
+    };
+  }
+  const metaAll = db.prepare('SELECT key, value FROM meta');
+  const metaSet = db.prepare(`
+    INSERT INTO meta (key, value) VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value`);
+
+  const known = (coll) => {
+    if (!Object.hasOwn(COLLECTIONS, coll)) throw new Error(`Collection inconnue : ${coll}`);
+    return sql[coll];
   };
 
   /** Exécute `fn` dans une transaction : tout ou rien. */
@@ -65,66 +81,78 @@ export function openDatabase(dataDir) {
     }
   }
 
-  function write(raw, keepCreatedAt) {
-    const game = normalizeGame({ ...raw, createdAt: keepCreatedAt ?? raw.createdAt });
-    sql.upsert.run(game.id, JSON.stringify(game), game.createdAt, game.updatedAt);
-    return game;
+  /** Vide une collection et la remplit avec `list` (éléments invalides et doublons ignorés). */
+  function fill(coll, list) {
+    const q = known(coll);
+    q.clear.run();
+    const seen = new Set();
+    let n = 0;
+    for (const raw of Array.isArray(list) ? list : []) {
+      if (!raw || typeof raw !== 'object') continue;
+      const item = COLLECTIONS[coll](raw);
+      if ((coll === 'games' || coll === 'players') && !item.name) continue;
+      if (coll === 'plays' && !item.gameId && !item.gameName) continue;
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      q.upsert.run(item.id, JSON.stringify(item), item.createdAt, item.updatedAt);
+      n += 1;
+    }
+    return n;
   }
 
   return {
     file,
 
-    listGames() {
-      return sql.all.all().map((row) => JSON.parse(row.data));
+    list(coll) {
+      return known(coll).all.all().map((row) => JSON.parse(row.data));
     },
 
-    getGame(id) {
-      const row = sql.get.get(id);
+    get(coll, id) {
+      const row = known(coll).get.get(id);
       return row ? JSON.parse(row.data) : null;
     },
 
-    /** Crée ou met à jour un jeu. La date de création d'origine est conservée. */
-    putGame(id, raw) {
-      const existing = sql.get.get(id);
-      return write({ ...raw, id }, existing?.created_at);
+    /** Crée ou met à jour un élément. La date de création d'origine est conservée. */
+    put(coll, id, raw) {
+      const q = known(coll);
+      const existing = q.get.get(id);
+      const item = COLLECTIONS[coll]({ ...raw, id, createdAt: existing?.created_at ?? raw.createdAt });
+      q.upsert.run(item.id, JSON.stringify(item), item.createdAt, item.updatedAt);
+      return item;
     },
 
-    deleteGame(id) {
-      return sql.remove.run(id).changes > 0;
+    remove(coll, id) {
+      return known(coll).remove.run(id).changes > 0;
     },
 
-    /** Remplace toute la bibliothèque (import, vidage). Atomique. */
-    replaceAll(list) {
+    count(coll) {
+      return known(coll).count.get().n;
+    },
+
+    /** Remplace une collection entière. Atomique. */
+    replaceAll(coll, list) {
+      return transaction(() => fill(coll, list));
+    },
+
+    /** Restaure une sauvegarde complète (jeux, joueurs, parties) en une seule opération. */
+    restore(library) {
       return transaction(() => {
-        sql.clear.run();
-        const seen = new Set();
-        let n = 0;
-        for (const raw of list) {
-          if (!String(raw?.name ?? '').trim()) continue;
-          const game = normalizeGame(raw);
-          if (seen.has(game.id)) continue;
-          seen.add(game.id);
-          sql.upsert.run(game.id, JSON.stringify(game), game.createdAt, game.updatedAt);
-          n += 1;
-        }
-        return n;
+        const counts = {};
+        for (const coll of Object.keys(COLLECTIONS)) counts[coll] = fill(coll, library?.[coll]);
+        return counts;
       });
-    },
-
-    count() {
-      return sql.count.get().n;
     },
 
     getMeta() {
       const meta = {};
-      for (const { key, value } of sql.metaAll.all()) {
+      for (const { key, value } of metaAll.all()) {
         try { meta[key] = JSON.parse(value); } catch { meta[key] = value; }
       }
       return meta;
     },
 
     setMeta(key, value) {
-      sql.metaSet.run(key, JSON.stringify(value ?? null));
+      metaSet.run(key, JSON.stringify(value ?? null));
     },
 
     /** Taille de la base sur le disque (journal WAL compris). */
@@ -132,6 +160,11 @@ export function openDatabase(dataDir) {
       return [file, `${file}-wal`].reduce((sum, f) => {
         try { return sum + fs.statSync(f).size; } catch { return sum; }
       }, 0);
+    },
+
+    /** Base vide ? (aucun jeu, joueur ni partie) */
+    isEmpty() {
+      return Object.keys(COLLECTIONS).every((c) => this.count(c) === 0);
     },
 
     /**
