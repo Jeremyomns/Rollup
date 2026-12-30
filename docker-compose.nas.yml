@@ -1,0 +1,31 @@
+# =============================================================
+# Rollup — à coller dans UGOS Pro : Docker > Projet > Créer
+# Aucun dossier ni fichier à préparer : tout est dans l'image.
+# =============================================================
+services:
+  rollup:
+    # Version de l'appli. Pour mettre à jour ou revenir en arrière,
+    # change le numéro puis redéploie le projet.
+    image: ghcr.io/jeremyomns/rollup:0.1.0
+    container_name: rollup
+    restart: unless-stopped
+
+    ports:
+      # À gauche, le port ouvert sur le NAS. S'il est déjà pris, change 8085, jamais 80.
+      - "8085:80"
+
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+    # Durcissement : le conteneur n'écrit rien sur le disque.
+    # Les données de la bibliothèque vivent dans le navigateur, pas ici.
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+    security_opt:
+      - no-new-privileges:true
