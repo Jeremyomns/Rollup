@@ -72,19 +72,24 @@ export function renderDetail(root, params) {
   `;
 
   /* ---------- Actions ---------- */
-  qs('[data-action="favorite"]', root).addEventListener('click', async () => {
+  /** Exécute une action ; en cas d'échec (NAS injoignable…), message clair. */
+  const safely = (fn) => async () => {
+    try { await fn(); } catch (err) { toast(err.message || 'Action impossible.', 'error', 6000); }
+  };
+
+  qs('[data-action="favorite"]', root).addEventListener('click', safely(async () => {
     const updated = await store.toggleFavorite(game.id);
     toast(updated.favorite ? 'Ajouté aux favoris.' : 'Retiré des favoris.', 'success');
     renderDetail(root, params); // re-rendu local pour refléter le changement
-  });
+  }));
 
-  qs('[data-action="played"]', root).addEventListener('click', async () => {
+  qs('[data-action="played"]', root).addEventListener('click', safely(async () => {
     const updated = await store.togglePlayed(game.id);
     toast(updated.played ? 'Marqué comme déjà joué.' : 'Marqué comme jamais joué.', 'success');
     renderDetail(root, params);
-  });
+  }));
 
-  qs('[data-action="delete"]', root).addEventListener('click', async () => {
+  qs('[data-action="delete"]', root).addEventListener('click', safely(async () => {
     const ok = await confirmDialog({
       title: 'Supprimer ce jeu ?',
       message: `« ${game.name} » sera définitivement retiré de ta bibliothèque. Cette action est irréversible.`,
@@ -96,5 +101,5 @@ export function renderDetail(root, params) {
     if (uiState.lastDrawId === game.id) uiState.lastDrawId = null;
     toast('Jeu supprimé.', 'success');
     navigate('/bibliotheque');
-  });
+  }));
 }

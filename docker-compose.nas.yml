@@ -1,31 +1,42 @@
 # =============================================================
 # Rollup — à coller dans UGOS Pro : Docker > Projet > Créer
-# Aucun dossier ni fichier à préparer : tout est dans l'image.
+# Avant : crée le dossier docker/rollup/data dans l'app Fichiers.
 # =============================================================
 services:
   rollup:
     # Version de l'appli. Pour mettre à jour ou revenir en arrière,
     # change le numéro puis redéploie le projet.
-    image: ghcr.io/jeremyomns/rollup:0.1.0
+    image: ghcr.io/jeremyomns/rollup:0.2.0
     container_name: rollup
     restart: unless-stopped
 
+    # Propriétaire du dossier data. Si la valeur est fausse, le journal
+    # du conteneur affiche au démarrage la ligne exacte à recopier ici.
+    user: "1000:10"
+
     ports:
-      # À gauche, le port ouvert sur le NAS. S'il est déjà pris, change 8085, jamais 80.
-      - "8085:80"
+      # À gauche, le port ouvert sur le NAS. S'il est déjà pris, change 8085, jamais 3000.
+      - "8085:3000"
+
+    volumes:
+      # À gauche, le dossier sur le NAS (base + sauvegardes). Adapte « volume1 » si besoin.
+      - /volume1/docker/rollup/data:/data
+
+    environment:
+      TZ: Europe/Paris
 
     healthcheck:
-      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/healthz"]
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3000/healthz"]
       interval: 30s
       timeout: 3s
       retries: 3
       start_period: 5s
 
-    # Durcissement : le conteneur n'écrit rien sur le disque.
-    # Les données de la bibliothèque vivent dans le navigateur, pas ici.
+    # Durcissement : le conteneur n'écrit que dans /data.
     read_only: true
     tmpfs:
-      - /var/cache/nginx
-      - /var/run
+      - /tmp
     security_opt:
       - no-new-privileges:true
+    cap_drop:
+      - ALL

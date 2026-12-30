@@ -1,0 +1,180 @@
+/* =============================================================
+   tests/server.test.mjs — Tests du serveur (API, fichiers, sauvegardes)
+   Lancement : npm test   (ou node --test tests/server.test.mjs)
+   ============================================================= */
+
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { openDatabase } from '../server/db.js';
+import { createApp } from '../server/app.js';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+let dataDir;
+let db;
+let server;
+let base;
+
+before(async () => {
+  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rollup-test-'));
+  db = openDatabase(dataDir);
+  server = http.createServer(createApp({ db, staticDir: root, version: '9.9.9', log: () => {} }));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(() => {
+  server.close();
+  db.close();
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+const api = async (p, { method = 'GET', body, raw } = {}) => {
+  const res = await fetch(base + p, {
+    method,
+    headers: body !== undefined || raw ? { 'Content-Type': 'application/json' } : {},
+    body: raw ?? (body === undefined ? undefined : JSON.stringify(body)),
+  });
+  const text = await res.text();
+  let json = null;
+  try { json = text ? JSON.parse(text) : null; } catch { /* texte brut */ }
+  return { status: res.status, json, text, headers: res.headers };
+};
+
+const game = (over = {}) => ({
+  id: 'g-1', name: 'Les Cités de Sable', minPlayers: 2, maxPlayers: 4, duration: 90,
+  category: 'strategie', complexity: 'expert', favorite: true, played: false, ...over,
+});
+
+test('santé et informations', async () => {
+  const h = await api('/healthz');
+  assert.equal(h.status, 200);
+  assert.equal(h.text, 'ok\n');
+  const info = await api('/api/info');
+  assert.equal(info.status, 200);
+  assert.equal(info.json.app, 'rollup');
+  assert.equal(info.json.version, '9.9.9');
+  assert.equal(info.json.storage, 'sqlite');
+  assert.equal(info.json.games, 0);
+});
+
+test('créer, lire, modifier et supprimer un jeu', async () => {
+  const created = await api('/api/games/g-1', { method: 'PUT', body: game() });
+  assert.equal(created.status, 200);
+  assert.equal(created.json.name, 'Les Cités de Sable');
+  const createdAt = created.json.createdAt;
+
+  const list = await api('/api/games');
+  assert.equal(list.json.length, 1);
+
+  await new Promise((r) => setTimeout(r, 5));
+  const updated = await api('/api/games/g-1', { method: 'PUT', body: game({ duration: 75, createdAt: '2000-01-01T00:00:00Z' }) });
+  assert.equal(updated.json.duration, 75);
+  assert.equal(updated.json.createdAt, createdAt, 'la date de création d’origine est conservée');
+
+  const one = await api('/api/games/g-1');
+  assert.equal(one.json.duration, 75);
+
+  assert.equal((await api('/api/games/g-1', { method: 'DELETE' })).status, 204);
+  assert.equal((await api('/api/games/g-1', { method: 'DELETE' })).status, 404);
+  assert.equal((await api('/api/games')).json.length, 0);
+});
+
+test('les données sont normalisées par le serveur (même modèle que le navigateur)', async () => {
+  const r = await api('/api/games/g-2', { method: 'PUT', body: game({ id: 'autre', category: 'inconnue', favorite: 'oui', duration: '45' }) });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.id, 'g-2', 'l’identifiant de l’adresse fait foi');
+  assert.equal(r.json.category, 'autres');
+  assert.equal(r.json.favorite, true);
+  assert.equal(r.json.duration, 45);
+  const incoherent = await api('/api/games/g-3', { method: 'PUT', body: game({ minPlayers: 6, maxPlayers: 2 }) });
+  assert.equal(incoherent.status, 400, 'max < min refusé, comme dans le formulaire');
+  assert.ok(incoherent.json.fields.maxPlayers);
+});
+
+test('un jeu invalide est refusé avec un message clair', async () => {
+  const r = await api('/api/games/x', { method: 'PUT', body: game({ name: '   ' }) });
+  assert.equal(r.status, 400);
+  assert.match(r.json.error, /nom/i);
+  assert.ok(r.json.fields.name);
+  const bad = await api('/api/games/x', { method: 'PUT', raw: '{pas du json' });
+  assert.equal(bad.status, 400);
+  assert.match(bad.json.error, /JSON/);
+});
+
+test('remplacer toute la bibliothèque, avec sauvegarde juste avant', async () => {
+  assert.ok((await api('/api/info')).json.games > 0, 'la base contient déjà un jeu');
+  const list = [game({ id: 'a', name: 'A' }), game({ id: 'b', name: 'B' }), { name: '' }, game({ id: 'a', name: 'A bis' })];
+  const r = await api('/api/games', { method: 'PUT', body: { games: list } });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.count, 2, 'jeux sans nom et doublons d’identifiant ignorés');
+
+  const dir = path.join(dataDir, 'backups', 'avant-remplacement');
+  assert.ok(fs.existsSync(dir) && fs.readdirSync(dir).some((f) => f.endsWith('.db')), 'sauvegarde avant remplacement');
+
+  const empty = await api('/api/games', { method: 'PUT', body: { games: [] } });
+  assert.equal(empty.json.count, 0);
+  assert.equal((await api('/api/info')).json.games, 0);
+  assert.equal((await api('/api/games', { method: 'PUT', body: { nope: 1 } })).status, 400);
+});
+
+test('une sauvegarde est une vraie base SQLite relisible', async () => {
+  await api('/api/games/s-1', { method: 'PUT', body: game({ id: 's-1', name: 'Sauvé' }) });
+  const r = await api('/api/backups', { method: 'POST' });
+  assert.equal(r.status, 201);
+  const file = path.join(dataDir, 'backups', 'manuelle', r.json.file);
+  const restoredDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rollup-restore-'));
+  fs.copyFileSync(file, path.join(restoredDir, 'rollup.db'));
+  const restored = openDatabase(restoredDir);
+  assert.ok(restored.listGames().some((g) => g.name === 'Sauvé'));
+  restored.close();
+  assert.ok((await api('/api/info')).json.lastBackup);
+});
+
+test('métadonnées', async () => {
+  assert.equal((await api('/api/meta/seeded', { method: 'PUT', body: { value: true } })).status, 200);
+  assert.deepEqual((await api('/api/meta')).json, { seeded: true });
+  assert.equal((await api('/api/meta/../../x', { method: 'PUT', body: { value: 1 } })).status, 404);
+  assert.equal((await api('/api/meta/a%20b', { method: 'PUT', body: { value: 1 } })).status, 400);
+});
+
+test('requête trop volumineuse refusée', async () => {
+  const huge = 'x'.repeat(17 * 1024 * 1024);
+  const r = await api('/api/games/big', { method: 'PUT', raw: JSON.stringify(game({ description: huge })) }).catch((e) => ({ status: 'coupé', e }));
+  assert.ok(r.status === 413 || r.status === 'coupé', `statut ${r.status}`);
+  assert.equal((await api('/api/games/big')).status, 404);
+});
+
+test('les fichiers de l’interface sont servis avec les bons en-têtes', async () => {
+  const home = await api('/');
+  assert.equal(home.status, 200);
+  assert.match(home.text, /<title>Rollup/);
+  assert.match(home.headers.get('content-type'), /text\/html/);
+  assert.equal(home.headers.get('x-content-type-options'), 'nosniff');
+
+  const js = await api('/js/app.js');
+  assert.equal(js.status, 200);
+  assert.match(js.headers.get('content-type'), /javascript/);
+  assert.equal(js.headers.get('cache-control'), 'no-cache');
+
+  const svg = await api('/assets/favicon.svg');
+  assert.match(svg.headers.get('cache-control'), /max-age/);
+
+  const etag = js.headers.get('etag');
+  const again = await fetch(`${base}/js/app.js`, { headers: { 'If-None-Match': etag } });
+  assert.equal(again.status, 304);
+});
+
+test('le code du serveur et les données ne sont jamais servis', async () => {
+  for (const p of ['/server/db.js', '/package.json', '/data/rollup.db', '/js/%2e%2e/server/db.js',
+    '/css/..%2f..%2fpackage.json', '/js/../package.json', '/.git/config']) {
+    const r = await api(p);
+    assert.equal(r.status, 404, `${p} → ${r.status}`);
+  }
+  assert.equal((await api('/api/inconnu')).status, 404);
+  assert.equal((await api('/api/games', { method: 'DELETE' })).status, 405);
+});
