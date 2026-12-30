@@ -486,6 +486,23 @@ button.chip__label { font: inherit; font-size: .85rem; font-weight: 600; }
   font-size: .76rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--accent-text);
 }
 .draw-result__actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1.2rem; }
+.draw-result__desc .clamp__text { color: var(--text-soft); }
+
+/* Texte long replié à quelques lignes, avec « Afficher plus » */
+.clamp__text {
+  margin: 0; white-space: pre-line; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--clamp-lines, 4); line-clamp: var(--clamp-lines, 4);
+  overflow: hidden;
+}
+.clamp.is-open .clamp__text { display: block; -webkit-line-clamp: unset; line-clamp: none; overflow: visible; }
+.clamp__toggle {
+  margin-top: .3rem; padding: .2rem 0; border: 0; background: none; cursor: pointer;
+  font: inherit; font-size: .88rem; font-weight: 600; color: var(--primary-text);
+  text-decoration: underline; text-underline-offset: .15em;
+}
+.clamp__toggle:hover { color: var(--primary-strong); }
+.clamp__toggle:focus-visible { outline: none; box-shadow: var(--ring); border-radius: 4px; }
 
 /* ---------- 7. Filtres ---------- */
 .filters__group { margin-bottom: 1.1rem; }

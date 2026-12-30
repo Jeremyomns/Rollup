@@ -111,6 +111,67 @@ export function installCoverFallback() {
   );
 }
 
+/* ---------- Texte long replié (« Afficher plus ») ---------- */
+let clampSeq = 0;
+
+/**
+ * Texte limité à quelques lignes. Le bouton « Afficher plus » n'apparaît que
+ * si le texte dépasse vraiment : il est mesuré une fois affiché, puis à chaque
+ * changement de largeur (rotation du téléphone, fenêtre redimensionnée).
+ */
+export function clampedText(text, { lines = 4, className = '' } = {}) {
+  clampSeq += 1;
+  const id = `clamp-${clampSeq}`;
+  return `
+    <div class="clamp ${esc(className)}" data-clamp>
+      <p class="clamp__text" id="${id}" style="--clamp-lines:${Number(lines) || 4}">${esc(text)}</p>
+      <button type="button" class="clamp__toggle" data-action="toggle-clamp"
+              aria-expanded="false" aria-controls="${id}" hidden>Afficher plus</button>
+    </div>`;
+}
+
+/** Montre le bouton seulement quand le texte replié est coupé. */
+function fitClamp(block) {
+  if (block.classList.contains('is-open')) return; // déplié : le bouton reste, pour replier
+  const text = block.querySelector('.clamp__text');
+  const toggle = block.querySelector('.clamp__toggle');
+  if (text && toggle) toggle.hidden = text.scrollHeight <= text.clientHeight + 1;
+}
+
+const clampObserver = typeof ResizeObserver === 'function'
+  ? new ResizeObserver((entries) => entries.forEach((e) => {
+    const block = e.target.closest('[data-clamp]');
+    if (block) fitClamp(block);
+  }))
+  : null;
+const observed = new Set();
+
+/** À appeler après avoir inséré un ou plusieurs textes repliés dans la page. */
+export function fitClamps(root = document) {
+  for (const el of observed) {
+    if (!el.isConnected) { clampObserver?.unobserve(el); observed.delete(el); }
+  }
+  root.querySelectorAll('[data-clamp]').forEach((block) => {
+    fitClamp(block);
+    const text = block.querySelector('.clamp__text');
+    if (clampObserver && text && !observed.has(text)) { clampObserver.observe(text); observed.add(text); }
+  });
+}
+
+/** Écouteur unique : déplier / replier. */
+export function installClamps() {
+  document.addEventListener('click', (e) => {
+    const toggle = e.target.closest('[data-action="toggle-clamp"]');
+    if (!toggle) return;
+    const block = toggle.closest('[data-clamp]');
+    const open = !block.classList.contains('is-open');
+    block.classList.toggle('is-open', open);
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.textContent = open ? 'Afficher moins' : 'Afficher plus';
+    if (!open) fitClamp(block);
+  });
+}
+
 /* ---------- Badges ---------- */
 export const badgeCategory = (game) =>
   `<span class="badge badge--${esc(game.category)}">${esc(categoryLabel(game.category))}</span>`;

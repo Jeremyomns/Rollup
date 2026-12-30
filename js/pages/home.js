@@ -10,7 +10,7 @@ import {
   filterGames, pickRandomGame, hasActiveFilters,
   playersLabel, durationLabel, categoryLabel, complexityLabel,
 } from '../model.js';
-import { qs, esc, icons, coverMarkup, emptyState, badgeCategory, badgeComplexity } from '../ui/dom.js';
+import { qs, esc, icons, coverMarkup, emptyState, badgeCategory, badgeComplexity, clampedText, fitClamps } from '../ui/dom.js';
 import { filtersPanel, bindFilters } from '../ui/filters.js';
 import { rollDice, ROLLING_LABEL } from '../ui/dice.js';
 import { openPlayDialog } from '../ui/play-dialog.js';
@@ -126,7 +126,7 @@ export function renderHome(root) {
               ${badgeComplexity(game)}
               ${game.played ? '' : '<span class="badge badge--accent">Jamais joué</span>'}
             </div>
-            ${game.description ? `<p style="color:var(--text-soft);margin:0">${esc(game.description)}</p>` : ''}
+            ${game.description ? clampedText(game.description, { lines: 4, className: 'draw-result__desc' }) : ''}
             <div class="draw-result__actions">
               <button type="button" class="btn btn--accent" data-action="redraw">${icons.dice} Un autre jeu</button>
               <a class="btn btn--primary" href="#/jeu/${esc(game.id)}">Voir la fiche</a>
@@ -135,6 +135,7 @@ export function renderHome(root) {
           </div>
         </div>
       </div>`;
+    fitClamps(resultHost); // « Afficher plus » seulement si la description dépasse 4 lignes
   }
 
   /** Message dédié quand aucun jeu ne correspond. */
