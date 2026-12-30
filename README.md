@@ -99,7 +99,7 @@ Le NAS la télécharge : pas de SSH, pas de code à copier.
 
 1. Le même numéro doit figurer dans `package.json` (`"version"`) et à la fin de la ligne
    `image:` de [`docker-compose.nas.yml`](docker-compose.nas.yml).
-2. Sur GitHub : **Releases** → **Draft a new release** → étiquette `v0.2.0`
+2. Sur GitHub : **Releases** → **Draft a new release** → étiquette `v0.2.1`
    (même numéro, précédé d'un `v`), cible `main` → **Publish release**.
 3. Onglet **Actions** : « Tester et publier l'image » passe au vert en quelques minutes.
    La publication est refusée si les numéros ne concordent pas.
@@ -189,7 +189,7 @@ Un jeu est stocké sous cette forme :
 | Champ | Type | Remarque |
 |---|---|---|
 | `name` | texte | obligatoire |
-| `image` | texte | URL `https://…` ou image importée (data URL) |
+| `image` | texte | URL `https://…` ou image importée (data URL) ; tout format, toujours affichée en entier |
 | `minPlayers` / `maxPlayers` | entier | le filtre « joueurs » teste `min ≤ n ≤ max` |
 | `duration` | entier | minutes |
 | `category` | `strategie`, `cooperation`, `ambiance`, `reflexion`, `familial`, `cartes`, `autres` |

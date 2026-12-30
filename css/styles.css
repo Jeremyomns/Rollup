@@ -457,7 +457,7 @@ button.chip__label { font: inherit; font-size: .85rem; font-weight: 600; }
   display: grid; grid-template-columns: 220px 1fr; gap: clamp(1rem, 2.5vw, 1.8rem);
   align-items: start;
 }
-.draw-result__cover { border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow); aspect-ratio: 3 / 4; }
+.draw-result__cover { position: relative; border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow); aspect-ratio: 1 / 1; }
 .draw-result__eyebrow {
   font-size: .76rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--accent);
 }
@@ -501,8 +501,7 @@ button.chip__label { font: inherit; font-size: .85rem; font-weight: 600; }
   transform: translateY(-4px); box-shadow: var(--shadow-lg);
   border-color: #D4D3F7; text-decoration: none;
 }
-.game-card__media { position: relative; aspect-ratio: 4 / 3; background: var(--surface-2); }
-.game-card__media img { width: 100%; height: 100%; object-fit: cover; }
+.game-card__media { position: relative; aspect-ratio: 4 / 3; overflow: hidden; background: var(--surface-2); }
 .game-card__fav {
   position: absolute; top: .55rem; right: .55rem;
   width: 30px; height: 30px; display: grid; place-items: center;
@@ -513,6 +512,25 @@ button.chip__label { font: inherit; font-size: .85rem; font-weight: 600; }
 .game-card__title { margin: 0; font-size: 1.02rem; font-weight: 700; }
 .game-card__meta { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: auto; }
 
+/* Couverture : l'image entière, jamais rognée. Les cadres n'ont pas tous le même
+   format (cartes en 4/3, fiche et tirage carrés) : l'image s'y centre en « contain »,
+   et un fond flouté de la même image comble les bandes vides.
+   Le bloc est positionné en absolu dans son cadre : ainsi la taille de l'image ne
+   peut jamais déformer le cadre (qui garde ses proportions). */
+.cover { position: absolute; inset: 0; overflow: hidden; background: var(--surface-2); isolation: isolate; }
+.cover__backdrop {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; transform: scale(1.25);
+  filter: blur(16px) saturate(1.15) brightness(.97); opacity: .7;
+  z-index: -1; pointer-events: none;
+}
+.cover__img { width: 100%; height: 100%; object-fit: contain; }
+/* Sur les cartes, un léger voile en bas garde la pastille « favori » lisible. */
+.game-card__media .cover::after {
+  content: ""; position: absolute; inset: auto 0 0 0; height: 18%;
+  background: linear-gradient(to top, rgba(23, 26, 43, .08), transparent); pointer-events: none;
+}
+
 /* Couverture de remplacement (jeu sans image) */
 .cover-fallback {
   width: 100%; height: 100%; display: grid; place-items: center;
@@ -522,7 +540,7 @@ button.chip__label { font: inherit; font-size: .85rem; font-weight: 600; }
 
 /* ---------- 9. Fiche jeu ---------- */
 .detail { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: clamp(1rem, 3vw, 2rem); }
-.detail__cover { border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--shadow); aspect-ratio: 4 / 3; }
+.detail__cover { position: relative; border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--shadow); aspect-ratio: 1 / 1; }
 .detail__badges { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
 .detail__facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .8rem; margin: 1.2rem 0; }
 .detail__fact { background: var(--surface-2); border-radius: var(--radius-sm); padding: .7rem .85rem; }
@@ -579,7 +597,7 @@ button.chip__label { font: inherit; font-size: .85rem; font-weight: 600; }
 
 /* Aperçu de la couverture dans le formulaire */
 .cover-preview {
-  width: 160px; aspect-ratio: 4 / 3; border-radius: var(--radius-sm); overflow: hidden;
+  position: relative; width: 160px; aspect-ratio: 1 / 1; border-radius: var(--radius-sm); overflow: hidden;
   border: 1px solid var(--border); background: var(--surface-2); flex: none;
 }
 .cover-editor { display: flex; gap: 1rem; align-items: flex-start; flex-wrap: wrap; }
