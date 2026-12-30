@@ -5,6 +5,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { validateGame } from '../js/model.js';
 import { validatePlayer, validatePlay } from '../js/history.js';
 import { COLLECTIONS } from './db.js';
@@ -45,15 +46,42 @@ class HttpError extends Error {
   }
 }
 
+/* ---------- Compression ---------- */
+const COMPRESSIBLE = /^(text\/|application\/(json|javascript|manifest\+json)|image\/svg\+xml)/;
+const MIN_COMPRESS = 1024; // en dessous, l'en-tête gzip coûte plus qu'il ne fait gagner
+
+const acceptsGzip = (req) => /\bgzip\b/.test(String(req?.headers?.['accept-encoding'] ?? ''));
+
+/**
+ * Envoie un corps, compressé en gzip quand le navigateur l'accepte et que ça vaut la peine.
+ * `gzipped` permet de fournir une version déjà compressée (fichiers mis en cache).
+ */
+function send(res, status, headers, body, gzipped = null) {
+  const buf = Buffer.isBuffer(body) ? body : Buffer.from(body ?? '');
+  const type = headers['Content-Type'] ?? '';
+  const out = { ...headers, Vary: 'Accept-Encoding' };
+  let payload = buf;
+  if (COMPRESSIBLE.test(type) && buf.length >= MIN_COMPRESS && acceptsGzip(res.req)) {
+    payload = gzipped ?? zlib.gzipSync(buf, { level: 6 });
+    out['Content-Encoding'] = 'gzip';
+  }
+  if (res.revisionOf && status < 400) out['X-Rollup-Revision'] = String(res.revisionOf());
+  if (status === 204 || status === 304) {
+    res.writeHead(status, out);
+    res.end();
+    return;
+  }
+  out['Content-Length'] = payload.length;
+  res.writeHead(status, out);
+  res.end(res.req?.method === 'HEAD' ? undefined : payload);
+}
+
 function sendJSON(res, status, payload) {
-  const body = payload === undefined ? '' : JSON.stringify(payload);
-  res.writeHead(status, {
+  send(res, status, {
     ...SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-    'Content-Length': Buffer.byteLength(body),
-  });
-  res.end(body);
+  }, payload === undefined ? '' : JSON.stringify(payload));
 }
 
 function readJSON(req) {
@@ -118,15 +146,22 @@ function serveStatic(req, res, staticDir, pathname) {
   };
 
   if (req.headers['if-none-match'] === etag) {
-    res.writeHead(304, headers);
+    res.writeHead(304, { ...headers, Vary: 'Accept-Encoding' });
     res.end();
     return true;
   }
-  res.writeHead(200, { ...headers, 'Content-Length': stat.size });
-  if (req.method === 'HEAD') { res.end(); return true; }
-  fs.createReadStream(file).pipe(res);
+  const cached = fileCache.get(file);
+  const entry = cached?.etag === etag ? cached : { etag, body: fs.readFileSync(file), gz: null };
+  if (!entry.gz && COMPRESSIBLE.test(headers['Content-Type']) && entry.body.length >= MIN_COMPRESS) {
+    entry.gz = zlib.gzipSync(entry.body, { level: 9 }); // compressé une fois, servi ensuite depuis la mémoire
+  }
+  fileCache.set(file, entry);
+  send(res, 200, headers, entry.body, entry.gz);
   return true;
 }
+
+/** Fichiers de l'interface gardés en mémoire (une trentaine, quelques centaines de Ko en tout). */
+const fileCache = new Map();
 
 /* ---------- API ---------- */
 
@@ -149,10 +184,19 @@ async function handleApi(req, res, ctx, pathname) {
   const [resource, id] = parts;
   const method = req.method;
 
+  // Toute écriture renvoie la nouvelle révision (en-tête X-Rollup-Revision) : l'appareil
+  // qui écrit sait ainsi qu'il n'a rien à relire, si personne d'autre n'a écrit entre-temps.
+  if (method !== 'GET' && method !== 'HEAD') res.revisionOf = () => db.revision();
+
+  if (resource === 'revision' && parts.length === 1 && method === 'GET') {
+    return sendJSON(res, 200, { revision: db.revision() });
+  }
+
   if (resource === 'info' && parts.length === 1 && method === 'GET') {
     return sendJSON(res, 200, {
       app: 'rollup',
       version,
+      revision: db.revision(),
       storage: 'sqlite',
       games: db.count('games'),
       players: db.count('players'),
@@ -210,8 +254,7 @@ async function handleApi(req, res, ctx, pathname) {
         }
       }
       if (!db.remove(resource, id)) throw new HttpError(404, 'Élément introuvable.');
-      res.writeHead(204, SECURITY_HEADERS);
-      return res.end();
+      return send(res, 204, SECURITY_HEADERS, '');
     }
     throw new HttpError(405, 'Méthode non autorisée.');
   }

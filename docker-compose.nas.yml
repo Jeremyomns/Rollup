@@ -6,7 +6,7 @@ services:
   rollup:
     # Version de l'appli. Pour mettre à jour ou revenir en arrière,
     # change le numéro puis redéploie le projet.
-    image: ghcr.io/jeremyomns/rollup:0.3.0
+    image: ghcr.io/jeremyomns/rollup:0.3.1
     container_name: rollup
     restart: unless-stopped
 

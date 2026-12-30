@@ -5,7 +5,7 @@
 import { store, legacyLocalGames, legacyAlreadyHandled, markLegacyHandled } from './store.js';
 import { SEED_GAMES } from './seed.js';
 import { startRouter, refresh, currentPath } from './router.js';
-import { installCoverFallback, toast, confirmDialog, qs } from './ui/dom.js';
+import { installCoverFallback, installModalKeyboard, toast, confirmDialog, qs } from './ui/dom.js';
 import { initTheme } from './ui/theme.js';
 
 /**
@@ -41,6 +41,7 @@ async function firstRun() {
 
 async function bootstrap() {
   installCoverFallback();
+  installModalKeyboard();
   initTheme(qs('[data-action="theme"]'));
 
   try {

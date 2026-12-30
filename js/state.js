@@ -14,6 +14,8 @@ export const uiState = {
   lastDrawId: null,
   /** Période du classement : 'month' | 'year' | 'all'. */
   rankingPeriod: 'all',
+  /** Panneau de filtres déplié ? null = selon la taille d'écran (replié sur téléphone). */
+  filtersOpen: null,
 };
 
 export function resetFilters() {

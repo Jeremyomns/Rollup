@@ -9,7 +9,7 @@
 
 import { store } from '../store.js';
 import { lastPlayerIds, todayISO, MODES } from '../history.js';
-import { qs, qsa, esc, icons, toast, coverMarkup } from './dom.js';
+import { qs, qsa, esc, icons, toast, coverMarkup, lockPage, unlockPage } from './dom.js';
 
 /**
  * @param {Object} opts
@@ -157,6 +157,7 @@ export function openPlayDialog({ gameId = null, play = null } = {}) {
     function close(value) {
       document.removeEventListener('keydown', onKey);
       root.innerHTML = '';
+      unlockPage();
       resolve(value);
     }
     const onKey = (e) => { if (e.key === 'Escape') close(null); };
@@ -265,6 +266,7 @@ export function openPlayDialog({ gameId = null, play = null } = {}) {
       });
     }
 
+    lockPage();
     render({ focus: store.players().length ? 'button[type="submit"]' : '#play-new-player' });
   });
 }

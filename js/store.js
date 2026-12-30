@@ -100,6 +100,9 @@ export function createLocalStorageAdapter() {
 
 /* ---------- Adaptateur NAS (API du serveur) ---------- */
 export function createApiAdapter(base = 'api/') {
+  /** Révision du serveur à laquelle correspondent les données en mémoire (null = inconnue). */
+  let known = null;
+
   async function call(path, { method = 'GET', body } = {}) {
     let res;
     try {
@@ -117,6 +120,10 @@ export function createApiAdapter(base = 'api/') {
       try { message = (await res.json()).error || message; } catch { /* réponse non JSON */ }
       throw new ServerError(message, res.status);
     }
+    // Notre propre écriture fait avancer la révision d'exactement 1 : on la suit, pour ne pas
+    // tout relire juste après. Un saut plus grand = un autre appareil a écrit : on relira.
+    const rev = Number(res.headers.get('X-Rollup-Revision'));
+    if (method !== 'GET' && Number.isFinite(rev) && known !== null && rev === known + 1) known = rev;
     return res.status === 204 ? null : res.json();
   }
 
@@ -134,6 +141,10 @@ export function createApiAdapter(base = 'api/') {
     setMeta: (key, value) => call(`meta/${encodeURIComponent(key)}`, { method: 'PUT', body: { value } }),
     info: () => call('info'),
     backup: () => call('backups', { method: 'POST' }),
+    /** Révision actuelle du serveur : quelques octets, à comparer avant de tout relire. */
+    revision: async () => (await call('revision')).revision,
+    get knownRevision() { return known; },
+    setKnownRevision(rev) { known = rev; },
   };
 }
 
@@ -175,6 +186,9 @@ export function createStore(initialAdapter = null) {
     [...list].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
 
   async function loadAll() {
+    // Révision lue AVANT les listes : si un autre appareil écrit pendant la lecture,
+    // la révision gardée sera plus ancienne que les données, et la prochaine vérification relira.
+    const rev = adapter.revision ? await adapter.revision() : null;
     const [games, players, plays, m] = await Promise.all([
       adapter.list('games'), adapter.list('players'), adapter.list('plays'), adapter.getMeta(),
     ]);
@@ -182,6 +196,7 @@ export function createStore(initialAdapter = null) {
     data.players = sortPlayers((players ?? []).map(normalizePlayer));
     data.plays = sortPlays((plays ?? []).map(normalizePlay));
     meta = m ?? {};
+    if (rev !== null) adapter.setKnownRevision(rev);
   }
 
   /** Empreinte légère des données : nombre d'éléments et dernière modification. */
@@ -214,6 +229,11 @@ export function createStore(initialAdapter = null) {
      * @returns {Promise<boolean>} vrai si les données ont changé
      */
     async reload({ silent = false } = {}) {
+      // Sur le NAS : rien n'a changé depuis la dernière lecture ? Alors rien à télécharger.
+      if (adapter.revision && adapter.knownRevision !== null) {
+        const rev = await adapter.revision();
+        if (rev === adapter.knownRevision) return false;
+      }
       const before = signature();
       await loadAll();
       const changed = signature() !== before;
