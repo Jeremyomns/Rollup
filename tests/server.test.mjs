@@ -60,6 +60,8 @@ test('santé et informations', async () => {
   assert.equal(info.json.version, '9.9.9');
   assert.equal(info.json.storage, 'sqlite');
   assert.equal(info.json.games, 0);
+  assert.equal(info.json.players, 0);
+  assert.equal(info.json.plays, 0);
 });
 
 test('créer, lire, modifier et supprimer un jeu', async () => {
@@ -130,7 +132,7 @@ test('une sauvegarde est une vraie base SQLite relisible', async () => {
   const restoredDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rollup-restore-'));
   fs.copyFileSync(file, path.join(restoredDir, 'rollup.db'));
   const restored = openDatabase(restoredDir);
-  assert.ok(restored.listGames().some((g) => g.name === 'Sauvé'));
+  assert.ok(restored.list('games').some((g) => g.name === 'Sauvé'));
   restored.close();
   assert.ok((await api('/api/info')).json.lastBackup);
 });
@@ -176,5 +178,66 @@ test('le code du serveur et les données ne sont jamais servis', async () => {
     assert.equal(r.status, 404, `${p} → ${r.status}`);
   }
   assert.equal((await api('/api/inconnu')).status, 404);
+  assert.equal((await api('/api/inconnu/1', { method: 'PUT', body: {} })).status, 404);
+  assert.equal((await api('/api/__proto__')).status, 404);
   assert.equal((await api('/api/games', { method: 'DELETE' })).status, 405);
+});
+
+test('joueurs : création, nom unique (409), renommage', async () => {
+  const a = await api('/api/players/p-theo', { method: 'PUT', body: { name: '  Theo ' } });
+  assert.equal(a.status, 200);
+  assert.equal(a.json.name, 'Theo');
+  assert.equal((await api('/api/players/p-fabio', { method: 'PUT', body: { name: 'Fabio' } })).status, 200);
+  const dup = await api('/api/players/p-autre', { method: 'PUT', body: { name: 'theo' } });
+  assert.equal(dup.status, 409);
+  assert.match(dup.json.error, /existe déjà/);
+  const renamed = await api('/api/players/p-theo', { method: 'PUT', body: { name: 'Théo' } });
+  assert.equal(renamed.json.name, 'Théo');
+  assert.equal(renamed.json.createdAt, a.json.createdAt);
+  assert.equal((await api('/api/players/p-x', { method: 'PUT', body: { name: '' } })).status, 400);
+  assert.equal((await api('/api/players')).json.length, 2);
+});
+
+test('parties : création, validation, et joueur protégé tant qu’il a des parties', async () => {
+  const today = new Date();
+  const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const ok = await api('/api/plays/j-1', {
+    method: 'PUT',
+    body: { gameId: 'g-x', gameName: 'Les Cités de Sable', date: iso, playerIds: ['p-theo', 'p-fabio'], winnerIds: ['p-fabio'], scores: { 'p-theo': 87, 'p-fabio': '112' } },
+  });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(ok.json.winnerIds, ['p-fabio']);
+  assert.equal(ok.json.scores['p-fabio'], 112);
+
+  const future = await api('/api/plays/j-2', { method: 'PUT', body: { gameId: 'g', date: '2999-01-01' } });
+  assert.equal(future.status, 400);
+  assert.match(future.json.error, /futur/);
+  const intrus = await api('/api/plays/j-3', { method: 'PUT', body: { gameId: 'g', date: iso, playerIds: ['p-theo'], winnerIds: ['p-fabio'] } });
+  assert.equal(intrus.status, 400);
+  assert.equal((await api('/api/plays/j-4', { method: 'PUT', body: { date: iso } })).status, 400, 'jeu obligatoire');
+
+  const refus = await api('/api/players/p-fabio', { method: 'DELETE' });
+  assert.equal(refus.status, 409);
+  assert.match(refus.json.error, /1 partie/);
+
+  assert.equal((await api('/api/plays/j-1', { method: 'DELETE' })).status, 204);
+  assert.equal((await api('/api/players/p-fabio', { method: 'DELETE' })).status, 204, 'plus de partie : suppression permise');
+});
+
+test('restauration complète : jeux, joueurs et parties d’un bloc, avec sauvegarde avant', async () => {
+  const before = fs.readdirSync(path.join(dataDir, 'backups', 'avant-remplacement')).length;
+  const r = await api('/api/library', {
+    method: 'PUT',
+    body: {
+      games: [game({ id: 'r-1', name: 'Restauré' }), { name: '' }],
+      players: [{ id: 'p1', name: 'Léa' }, { id: 'p2', name: '' }],
+      plays: [{ id: 'j1', gameId: 'r-1', gameName: 'Restauré', date: '2026-01-02', playerIds: ['p1'] }, { id: 'j2' }],
+    },
+  });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json, { games: 1, players: 1, plays: 1 });
+  assert.equal(fs.readdirSync(path.join(dataDir, 'backups', 'avant-remplacement')).length, before + 1);
+  assert.equal((await api('/api/players')).json[0].name, 'Léa');
+  assert.equal((await api('/api/library', { method: 'PUT', body: { players: [] } })).status, 400);
+  assert.equal((await api('/api/library')).status, 405);
 });

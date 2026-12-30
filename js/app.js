@@ -6,6 +6,7 @@ import { store, legacyLocalGames, legacyAlreadyHandled, markLegacyHandled } from
 import { SEED_GAMES } from './seed.js';
 import { startRouter, refresh, currentPath } from './router.js';
 import { installCoverFallback, toast, confirmDialog, qs } from './ui/dom.js';
+import { initTheme } from './ui/theme.js';
 
 /**
  * Premier lancement d'une bibliothèque vide :
@@ -40,6 +41,7 @@ async function firstRun() {
 
 async function bootstrap() {
   installCoverFallback();
+  initTheme(qs('[data-action="theme"]'));
 
   try {
     await store.init();
@@ -56,19 +58,22 @@ async function bootstrap() {
   // Les autres pages gèrent elles-mêmes leur re-rendu après une action.
   store.subscribe(() => {
     const path = currentPath();
-    if (path === '/' || path === '/bibliotheque') refresh();
+    if (path === '/' || path === '/bibliotheque' || path === '/parties') refresh();
   });
 
-  // Bibliothèque partagée : en revenant sur l'onglet, on récupère ce que
-  // les autres appareils ont pu modifier entre-temps.
+  // Bibliothèque partagée : on récupère ce que les autres appareils ont modifié
+  // en revenant sur l'onglet, en changeant de page, et toutes les 30 s à l'écran.
   if (store.isShared) {
     let last = Date.now();
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState !== 'visible' || Date.now() - last < 3000) return;
-      if (qs('#modal-root .modal') || qs('.dice-stage')) return; // pas pendant une confirmation ou un lancer
+    const freshen = (minDelay) => {
+      if (document.visibilityState !== 'visible' || Date.now() - last < minDelay) return;
+      if (qs('#modal-root .modal') || qs('.dice-stage')) return; // pas pendant une saisie ou un lancer
       last = Date.now();
       store.reload().catch(() => { /* hors ligne : on garde l'affichage actuel */ });
-    });
+    };
+    document.addEventListener('visibilitychange', () => freshen(3000));
+    window.addEventListener('hashchange', () => freshen(3000));
+    setInterval(() => freshen(25000), 30000);
   }
 }
 

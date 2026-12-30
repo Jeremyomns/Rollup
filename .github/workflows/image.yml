@@ -59,7 +59,7 @@ jobs:
           for i in $(seq 1 30); do curl -fsS "$base/healthz" >/dev/null && break; sleep 1; done
           curl -fsS "$base/healthz"
           curl -fsS "$base/" | grep -q '<title>Rollup'
-          for path in /js/app.js /js/store.js /js/ui/dice.js /css/styles.css /assets/favicon.svg /manifest.webmanifest; do
+          for path in /js/app.js /js/store.js /js/history.js /js/ui/dice.js /js/ui/play-dialog.js /js/pages/plays.js /css/styles.css /assets/favicon.svg /manifest.webmanifest; do
             code=$(curl -s -o /dev/null -w '%{http_code}' "$base$path")
             echo "$path → $code"
             test "$code" = 200
@@ -73,6 +73,9 @@ jobs:
           curl -fsS "$base/api/info" | grep -q "\"version\":\"$version\""
           curl -fsS -X PUT "$base/api/games/ci-1" -H 'Content-Type: application/json' \
             -d '{"name":"Jeu de la CI","minPlayers":2,"maxPlayers":4,"duration":30}' | grep -q 'Jeu de la CI'
+          curl -fsS -X PUT "$base/api/players/ci-p" -H 'Content-Type: application/json' -d '{"name":"Joueur CI"}' | grep -q 'Joueur CI'
+          curl -fsS -X PUT "$base/api/plays/ci-j" -H 'Content-Type: application/json' \
+            -d "{\"gameId\":\"ci-1\",\"date\":\"$(date +%F)\",\"playerIds\":[\"ci-p\"],\"winnerIds\":[\"ci-p\"]}" | grep -q 'ci-j'
 
       - name: Les données survivent à la recréation du conteneur
         run: |
@@ -80,6 +83,8 @@ jobs:
           docker compose -f /tmp/compose.yml up -d
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8085/healthz >/dev/null && break; sleep 1; done
           curl -fsS http://127.0.0.1:8085/api/games | grep -q 'Jeu de la CI'
+          curl -fsS http://127.0.0.1:8085/api/plays | grep -q 'ci-j'
+          curl -fsS http://127.0.0.1:8085/api/players | grep -q 'Joueur CI'
           sudo ls -l /tmp/rollup-data /tmp/rollup-data/backups/auto
           sudo sh -c 'ls /tmp/rollup-data/backups/auto/*.db' >/dev/null
 

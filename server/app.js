@@ -6,6 +6,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { validateGame } from '../js/model.js';
+import { validatePlayer, validatePlay } from '../js/history.js';
+import { COLLECTIONS } from './db.js';
 
 /** Taille maximale d'une requête (les couvertures importées sont en data URL). */
 export const BODY_LIMIT = 16 * 1024 * 1024;
@@ -127,9 +129,23 @@ function serveStatic(req, res, staticDir, pathname) {
 }
 
 /* ---------- API ---------- */
+
+/** Validation propre à chaque collection, avant écriture. */
+function validate(coll, body, db) {
+  if (coll === 'games') return validateGame(body);
+  if (coll === 'players') return validatePlayer(body, db.list('players'));
+  if (coll === 'plays') return validatePlay(body);
+  return {};
+}
+
 async function handleApi(req, res, ctx, pathname) {
   const { db, version } = ctx;
-  const parts = pathname.replace(/^\/api\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+  let parts;
+  try {
+    parts = pathname.replace(/^\/api\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+  } catch {
+    throw new HttpError(400, 'Adresse invalide.');
+  }
   const [resource, id] = parts;
   const method = req.method;
 
@@ -138,41 +154,62 @@ async function handleApi(req, res, ctx, pathname) {
       app: 'rollup',
       version,
       storage: 'sqlite',
-      games: db.count(),
+      games: db.count('games'),
+      players: db.count('players'),
+      plays: db.count('plays'),
       bytes: db.sizeBytes(),
       lastBackup: db.lastBackup()?.toISOString() ?? null,
     });
   }
 
-  if (resource === 'games' && parts.length === 1) {
-    if (method === 'GET') return sendJSON(res, 200, db.listGames());
+  /* Restauration complète : jeux + joueurs + parties, d'un seul bloc. */
+  if (resource === 'library' && parts.length === 1) {
+    if (method !== 'PUT') throw new HttpError(405, 'Méthode non autorisée.');
+    const body = await readJSON(req);
+    if (!body || typeof body !== 'object' || !Array.isArray(body.games)) {
+      throw new HttpError(400, 'Sauvegarde attendue : { "games": [...], "players": [...], "plays": [...] }.');
+    }
+    if (!db.isEmpty()) db.backup('avant-remplacement');
+    return sendJSON(res, 200, db.restore(body));
+  }
+
+  if (Object.hasOwn(COLLECTIONS, resource) && parts.length === 1) {
+    if (method === 'GET') return sendJSON(res, 200, db.list(resource));
     if (method === 'PUT') {
       const body = await readJSON(req);
-      const list = Array.isArray(body) ? body : body?.games;
-      if (!Array.isArray(list)) throw new HttpError(400, 'Liste de jeux attendue : { "games": [...] }.');
+      const list = Array.isArray(body) ? body : (body?.items ?? body?.[resource]);
+      if (!Array.isArray(list)) throw new HttpError(400, `Liste attendue : { "${resource}": [...] }.`);
       // Opération destructrice : copie de sécurité juste avant.
-      if (db.count() > 0) db.backup('avant-remplacement');
-      const count = db.replaceAll(list);
-      return sendJSON(res, 200, { count });
+      if (db.count(resource) > 0) db.backup('avant-remplacement');
+      return sendJSON(res, 200, { count: db.replaceAll(resource, list) });
     }
     throw new HttpError(405, 'Méthode non autorisée.');
   }
 
-  if (resource === 'games' && parts.length === 2) {
+  if (Object.hasOwn(COLLECTIONS, resource) && parts.length === 2) {
     if (method === 'GET') {
-      const game = db.getGame(id);
-      if (!game) throw new HttpError(404, 'Jeu introuvable.');
-      return sendJSON(res, 200, game);
+      const item = db.get(resource, id);
+      if (!item) throw new HttpError(404, 'Élément introuvable.');
+      return sendJSON(res, 200, item);
     }
     if (method === 'PUT') {
       const body = await readJSON(req);
-      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Jeu attendu.');
-      const errors = validateGame(body);
-      if (Object.keys(errors).length) throw new HttpError(400, Object.values(errors)[0], { fields: errors });
-      return sendJSON(res, 200, db.putGame(id, body));
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Objet attendu.');
+      const errors = validate(resource, { ...body, id }, db);
+      if (Object.keys(errors).length) {
+        const status = resource === 'players' && /existe déjà/.test(errors.name ?? '') ? 409 : 400;
+        throw new HttpError(status, Object.values(errors)[0], { fields: errors });
+      }
+      return sendJSON(res, 200, db.put(resource, id, body));
     }
     if (method === 'DELETE') {
-      if (!db.deleteGame(id)) throw new HttpError(404, 'Jeu introuvable.');
+      if (resource === 'players') {
+        const used = db.list('plays').filter((p) => p.playerIds.includes(id)).length;
+        if (used) {
+          throw new HttpError(409, `Ce joueur figure dans ${used} partie${used > 1 ? 's' : ''} : renomme-le plutôt que de le supprimer.`, { plays: used });
+        }
+      }
+      if (!db.remove(resource, id)) throw new HttpError(404, 'Élément introuvable.');
       res.writeHead(204, SECURITY_HEADERS);
       return res.end();
     }
@@ -199,7 +236,7 @@ async function handleApi(req, res, ctx, pathname) {
 }
 
 /**
- * @param {{ db: ReturnType<import('./db.js').openDatabase>, staticDir: string, version: string, log?: Function }} ctx
+ * @param {{ db: ReturnType<typeof import('./db.js').openDatabase>, staticDir: string, version: string, log?: Function }} ctx
  */
 export function createApp(ctx) {
   const log = ctx.log ?? console.error;
@@ -214,7 +251,7 @@ export function createApp(ctx) {
 
     try {
       if (pathname === '/healthz') {
-        ctx.db.count(); // vérifie aussi que la base répond
+        ctx.db.count('games'); // vérifie aussi que la base répond
         res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
         return res.end('ok\n');
       }

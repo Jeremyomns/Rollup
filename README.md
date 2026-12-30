@@ -7,7 +7,10 @@ et laisser le hasard trancher avec le bouton **« Trouve-moi un jeu »**.
 - Interface en HTML, CSS et JavaScript natifs (modules ES), **aucune étape de build**
 - Petit serveur Node **sans aucune dépendance** (`node:http` + `node:sqlite`) :
   la bibliothèque est rangée dans une base SQLite sur le NAS, **commune à tous les appareils**
-- Sauvegardes automatiques quotidiennes, import/export JSON et CSV
+- **Historique des parties** et **classement entre amis** : « On y a joué » en quelques touches
+- Accueil en dashboard : le tirage au sort, les dernières parties et le classement
+- **Mode sombre** automatique (suit l'appareil), forçable depuis l'en-tête
+- Sauvegardes automatiques quotidiennes, import/export JSON (historique compris) et CSV
 - Responsive : grille de 3 cartes par ligne sur ordinateur, 2 sur mobile
 - Image Docker publiée sur `ghcr.io/jeremyomns/rollup`, installable depuis l'app Docker d'UGOS
 
@@ -48,20 +51,23 @@ rollup/
 ├── js/                        INTERFACE (exécutée dans le navigateur)
 │   ├── app.js                 Point d'entrée : données, premier lancement, routeur
 │   ├── router.js              Routeur par hash (#/...)
-│   ├── model.js               LOGIQUE MÉTIER : référentiels, validation, filtres, tirage
+│   ├── model.js               LOGIQUE MÉTIER des jeux : référentiels, validation, filtres, tirage
+│   ├── history.js             LOGIQUE MÉTIER des parties : joueurs, validation, classement, dates
 │   ├── store.js               DONNÉES : adaptateurs NAS (API) et local (LocalStorage)
 │   ├── io.js                  Import/export JSON et CSV, redimensionnement des images
 │   ├── seed.js                Les 12 jeux de démonstration
 │   ├── state.js               État d'interface partagé (filtres, tri, dernier tirage)
-│   ├── ui/                    dom.js, filters.js, dice.js, cards.js
-│   └── pages/                 home.js, library.js, form.js, detail.js, settings.js
+│   ├── ui/                    dom.js, filters.js, dice.js, cards.js, theme.js,
+│   │                          plays.js (listes, classement), play-dialog.js (« On y a joué »)
+│   └── pages/                 home.js, library.js, form.js, detail.js, plays.js, settings.js
 ├── server/                    SERVEUR (exécuté dans le conteneur)
 │   ├── index.js               Démarrage, contrôle du dossier de données, sauvegarde quotidienne
 │   ├── app.js                 API REST + fichiers de l'interface
 │   └── db.js                  Base SQLite et sauvegardes
 ├── tests/
-│   ├── logic.test.mjs         29 tests de la logique métier (filtres, tirage, CSV)
-│   └── server.test.mjs        10 tests du serveur (API, sauvegardes, sécurité des fichiers)
+│   ├── logic.test.mjs         29 tests de la logique des jeux (filtres, tirage, CSV)
+│   ├── history.test.mjs       12 tests des parties et du classement
+│   └── server.test.mjs        13 tests du serveur (API, sauvegardes, sécurité des fichiers)
 ├── .github/workflows/
 │   └── image.yml              Teste l'image comme sur le NAS, puis la publie à chaque version
 ├── Dockerfile
@@ -69,8 +75,8 @@ rollup/
 └── docker-compose.nas.yml     Compose à coller dans UGOS (image publiée, rien à compiler)
 ```
 
-`js/model.js` est partagé par le navigateur **et** le serveur : la forme d'un jeu et
-ses règles de validation ne sont écrites qu'une fois. Les pages ne parlent qu'au `store`,
+`js/model.js` et `js/history.js` sont partagés par le navigateur **et** le serveur : la forme
+d'un jeu ou d'une partie et leurs règles de validation ne sont écrites qu'une fois. Les pages ne parlent qu'au `store`,
 qui choisit l'adaptateur (NAS ou local) au démarrage.
 
 ## 3. Tests
@@ -99,7 +105,7 @@ Le NAS la télécharge : pas de SSH, pas de code à copier.
 
 1. Le même numéro doit figurer dans `package.json` (`"version"`) et à la fin de la ligne
    `image:` de [`docker-compose.nas.yml`](docker-compose.nas.yml).
-2. Sur GitHub : **Releases** → **Draft a new release** → étiquette `v0.2.1`
+2. Sur GitHub : **Releases** → **Draft a new release** → étiquette `v0.3.0`
    (même numéro, précédé d'un `v`), cible `main` → **Publish release**.
 3. Onglet **Actions** : « Tester et publier l'image » passe au vert en quelques minutes.
    La publication est refusée si les numéros ne concordent pas.
@@ -115,7 +121,7 @@ Le NAS la télécharge : pas de SSH, pas de code à copier.
 3. **Docker** → **Projet** → **Créer**. Nom : `rollup`. Chemin de stockage : `docker/rollup`.
 4. Coller tout le contenu de [`docker-compose.nas.yml`](docker-compose.nas.yml), puis déployer.
 5. Ouvrir le journal du conteneur `rollup` :
-   - `Rollup 0.2.0 est prête` : ouvrir `http://IP-DU-NAS:8085`.
+   - `Rollup … est prête` : ouvrir `http://IP-DU-NAS:8085`.
    - « Rollup ne peut pas démarrer » : le journal donne une ligne `user: "…"` à recopier
      à la place de celle du projet, puis redéployer. C'est la même valeur que pour Boussole.
 
@@ -197,21 +203,38 @@ Un jeu est stocké sous cette forme :
 | `description` | texte | commentaire personnel |
 | `favorite` / `played` | booléen | utilisés par les filtres |
 
-**API** (utilisée par l'interface) : `GET /api/info`, `GET /api/games`,
-`PUT /api/games/:id`, `DELETE /api/games/:id`, `PUT /api/games` (remplacement complet,
-précédé d'une sauvegarde), `GET /api/meta`, `PUT /api/meta/:clé`, `POST /api/backups`.
+**Parties.** Une partie retient le jeu (et une copie de son nom, pour que l'historique reste
+lisible si le jeu est supprimé), la date, les joueurs, et soit le ou les gagnants (plusieurs en
+cas d'égalité), soit, pour un coopératif, la victoire ou la défaite collective. Les points sont
+facultatifs : sans gagnant choisi, le meilleur score l'emporte.
+
+**Classement.** Il compte les **victoires** en compétition, puis départage au taux de victoire,
+puis au nombre de parties. Une partie sans gagnant noté ne fait baisser personne, et les
+coopératives comptent dans les parties jouées sans entrer dans les victoires. Périodes : ce
+mois, cette année, depuis toujours. Un joueur qui a des parties ne peut pas être supprimé
+(seulement renommé, et l'historique suit).
+
+**API** (utilisée par l'interface) : `GET /api/info` ; pour chaque collection `games`,
+`players` et `plays` : `GET /api/<collection>`, `PUT /api/<collection>/:id`,
+`DELETE /api/<collection>/:id`, `PUT /api/<collection>` (remplacement complet, précédé d'une
+sauvegarde) ; `PUT /api/library` (restauration complète jeux + joueurs + parties) ;
+`GET /api/meta`, `PUT /api/meta/:clé`, `POST /api/backups`.
 
 **Entre appareils** : chaque modification est enregistrée immédiatement sur le NAS. Un appareil
-resté ouvert récupère les changements des autres quand on revient sur son onglet.
+resté ouvert récupère les changements des autres en revenant sur son onglet, en changeant de
+page, et toutes les 30 secondes ; l'écran n'est redessiné que si quelque chose a changé.
+
+**Mode sombre** : le choix (automatique, clair, sombre) est propre à chaque appareil.
 
 **Pas de mot de passe** : toute personne sur ton réseau qui connaît l'adresse peut consulter et
 modifier la bibliothèque. C'est voulu pour cette version (usage à la maison).
 
-**Export / import.** Paramètres → *Exporter en JSON* (fidèle, images comprises) ou
+**Export / import.** Paramètres → *Exporter en JSON* (fidèle : images, joueurs et parties) ou
 *Exporter en CSV* (lisible dans Excel / Numbers). À l'import, les intitulés de colonnes
 français ou anglais sont reconnus (`nom`, `joueurs min`, `durée`, `catégorie`…), le
 séparateur `,` `;` ou tabulation est détecté automatiquement, et tu choisis entre
-*ajouter* et *remplacer*.
+*ajouter* et *remplacer*. Un export JSON complet propose de **tout restaurer** (jeux, joueurs
+et historique) ou de n'ajouter que les jeux.
 
 ## 7. Faire évoluer le projet
 
@@ -219,6 +242,9 @@ séparateur `,` `;` ou tabulation est détecté automatiquement, et tu choisis e
   `emptyGame()` et `normalizeGame()` (`model.js`, partagé avec le serveur), le champ dans
   `pages/form.js`, son affichage dans `pages/detail.js` / `ui/cards.js`, et la colonne dans
   `FIELDS` (`io.js`). Rien à changer côté base : chaque jeu y est rangé tel quel.
+- **Statistiques supplémentaires** (jeu préféré d'un joueur, séries de victoires…) : tout part
+  de `store.plays()` ; ajouter le calcul dans `js/history.js` (testable sans navigateur), puis
+  l'afficher via `js/ui/plays.js`.
 - **Nouveau filtre** : ajouter la clé dans `emptyFilters()` et sa règle dans
   `matchesFilters()` (`model.js`), puis un groupe de puces dans `ui/filters.js`.
 - **Autre stockage** (Supabase, Airtable…) : écrire un adaptateur avec la même interface que

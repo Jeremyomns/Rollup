@@ -12,6 +12,8 @@ export const uiState = {
   sortBy: 'recent',
   /** Identifiant du dernier jeu tiré au sort (pour éviter les répétitions). */
   lastDrawId: null,
+  /** Période du classement : 'month' | 'year' | 'all'. */
+  rankingPeriod: 'all',
 };
 
 export function resetFilters() {

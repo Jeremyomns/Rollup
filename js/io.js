@@ -35,14 +35,17 @@ const HEADER_ALIASES = {
    EXPORT
    ============================================================= */
 
-export function toJSON(games) {
+/** Sauvegarde complète : jeux, joueurs et historique des parties. */
+export function toJSON(games, { players = [], plays = [] } = {}) {
   return JSON.stringify(
     {
       app: 'rollup',
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       count: games.length,
       games,
+      players,
+      plays,
     },
     null,
     2
@@ -152,6 +155,23 @@ function rowToGame(headers, cells) {
     favorite: get('favorite'),
     played: get('played'),
   };
+}
+
+/**
+ * Sauvegarde Rollup complète (avec joueurs et parties) ? Renvoie son contenu,
+ * ou null pour un simple fichier de jeux (CSV, JSON d'une version précédente…).
+ */
+export function parseBackup(text, filename = '') {
+  const trimmed = String(text).trim();
+  if (!(filename.toLowerCase().endsWith('.json') || /^[[{]/.test(trimmed))) return null;
+  try {
+    const data = JSON.parse(trimmed);
+    if (data && !Array.isArray(data) && Array.isArray(data.games)
+        && (Array.isArray(data.players) || Array.isArray(data.plays))) {
+      return { games: data.games, players: data.players ?? [], plays: data.plays ?? [] };
+    }
+  } catch { /* l'erreur sera expliquée par parseImport */ }
+  return null;
 }
 
 /**

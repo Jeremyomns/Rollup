@@ -10,6 +10,7 @@ import { renderLibrary } from './pages/library.js';
 import { renderForm } from './pages/form.js';
 import { renderDetail } from './pages/detail.js';
 import { renderSettings } from './pages/settings.js';
+import { renderPlays } from './pages/plays.js';
 
 const ROUTES = [
   { path: /^\/$/,                        view: renderHome,     nav: '/',             title: 'Accueil' },
@@ -17,6 +18,7 @@ const ROUTES = [
   { path: /^\/ajouter$/,                 view: renderForm,     nav: '/ajouter',      title: 'Ajouter un jeu' },
   { path: /^\/jeu\/([^/]+)\/modifier$/,  view: renderForm,     nav: '/bibliotheque', title: 'Modifier un jeu', keys: ['id'] },
   { path: /^\/jeu\/([^/]+)$/,            view: renderDetail,   nav: '/bibliotheque', title: 'Fiche du jeu',    keys: ['id'] },
+  { path: /^\/parties$/,                 view: renderPlays,    nav: '/parties',      title: 'Parties' },
   { path: /^\/parametres$/,              view: renderSettings, nav: '/parametres',   title: 'Paramètres' },
 ];
 
