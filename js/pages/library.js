@@ -8,6 +8,7 @@ import { filterGames, sortGames, SORT_OPTIONS } from '../model.js';
 import { qs, esc, icons, emptyState } from '../ui/dom.js';
 import { gameGrid } from '../ui/cards.js';
 import { filtersPanel, bindFilters } from '../ui/filters.js';
+import { demoBannerMarkup, removeDemoFlow } from '../ui/demo.js';
 
 export function renderLibrary(root) {
   const { filters } = uiState;
@@ -33,6 +34,7 @@ export function renderLibrary(root) {
       </select>
     </div>
 
+    <div data-role="demo"></div>
     <div data-role="filters"></div>
     <div data-role="results"></div>
   `;
@@ -40,6 +42,10 @@ export function renderLibrary(root) {
   const filtersHost = qs('[data-role="filters"]', root);
   const resultsHost = qs('[data-role="results"]', root);
   const subtitle = qs('[data-role="subtitle"]', root);
+  const demoHost = qs('[data-role="demo"]', root);
+  demoHost.addEventListener('click', (e) => {
+    if (e.target.closest('[data-action="remove-demo"]')) removeDemoFlow(); // la page se redessine d'elle-même
+  });
 
   function refresh({ withFilters = true } = {}) {
     const all = store.getAll();
@@ -50,6 +56,7 @@ export function renderLibrary(root) {
       : 'Aucun jeu enregistré pour le moment.';
 
     if (withFilters) {
+      demoHost.innerHTML = demoBannerMarkup();
       filtersHost.innerHTML = filtersPanel(filters, { matching: matching.length, total: all.length });
     } else {
       // Mise à jour légère du compteur pendant la frappe dans la recherche.

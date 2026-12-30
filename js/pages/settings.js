@@ -1,13 +1,16 @@
 /* =============================================================
-   pages/settings.js — Paramètres : sauvegarde, import, données de démo
+   pages/settings.js — Paramètres : sauvegarde, import (fichier ou
+   BoardGameGeek), données de démo
    ============================================================= */
 
 import { store, StorageFullError, legacyLocalGames, markLegacyHandled } from '../store.js';
 import { SEED_GAMES } from '../seed.js';
 import { uiState, resetFilters } from '../state.js';
 import { qs, esc, icons, toast, confirmDialog } from '../ui/dom.js';
-import { toJSON, toCSV, downloadText, timestampedName, parseImport, parseBackup, readTextFile } from '../io.js';
+import { toJSON, toCSV, downloadText, timestampedName, parseImport, parseBackup, readTextFile, inlineCovers } from '../io.js';
+import { parseBGGExport, mergeBGG } from '../bgg.js';
 import { navigate } from '../router.js';
+import { removeDemoFlow } from '../ui/demo.js';
 
 export function renderSettings(root) {
   const kb = (bytes) => `${Math.max(1, Math.round(bytes / 1024)).toLocaleString('fr-FR')} Ko`;
@@ -87,6 +90,31 @@ export function renderSettings(root) {
       </section>`;
   }
 
+  const plural = (n, one, many = `${one}s`) => `${n} ${n > 1 ? many : one}`;
+
+  /** Panneau « Données de démonstration » : retirer celles en place, ou les installer. */
+  function demoMarkup() {
+    const demo = store.demoGames();
+    if (demo.length) {
+      return `
+        <div class="settings-row">
+          <div class="settings-row__text">
+            <b>${plural(demo.length, 'jeu de démo', 'jeux de démo')} dans ta bibliothèque</b>
+            <span>Des jeux inventés, marqués « Démo », installés pour découvrir l'appli. Tes propres jeux ne sont pas touchés.</span>
+          </div>
+          <button type="button" class="btn btn--primary" data-action="remove-demo">${icons.trash} Retirer les jeux de démo</button>
+        </div>`;
+    }
+    return `
+      <div class="settings-row">
+        <div class="settings-row__text">
+          <b>${SEED_GAMES.length} jeux fictifs</b>
+          <span>Couvrent toutes les catégories, complexités et durées : pratique pour tester les filtres et le tirage. Retirables en un clic.</span>
+        </div>
+        <button type="button" class="btn btn--ghost" data-action="seed">Installer les jeux de démo</button>
+      </div>`;
+  }
+
   function render() {
     root.innerHTML = `
       <div class="page-head">
@@ -119,7 +147,7 @@ export function renderSettings(root) {
         <div class="settings-row">
           <div class="settings-row__text">
             <b>Fichier JSON ou CSV</b>
-            <span>Colonnes reconnues : nom, image, joueurs min/max, durée, catégorie, complexité, description, favori, joué.</span>
+            <span>Colonnes reconnues : nom, image, joueurs min/max, durée, catégorie, complexité, description, favori, joué, année, lien BGG. Un export BoardGameGeek est aussi reconnu.</span>
           </div>
           <label class="btn btn--primary" style="cursor:pointer">
             ${icons.upload} Choisir un fichier
@@ -129,15 +157,30 @@ export function renderSettings(root) {
         <p class="field__hint">Au moment de l'import, tu choisis d'ajouter à la bibliothèque existante ou de la remplacer.</p>
       </section>
 
-      <section class="panel">
-        <div class="panel__head"><h2 class="panel__title">Données de démonstration</h2></div>
+      <section class="panel" id="bgg">
+        <div class="panel__head"><h2 class="panel__title">Importer ma collection BoardGameGeek</h2></div>
+        <ol class="steps">
+          <li>Sur <a href="https://boardgamegeek.com" target="_blank" rel="noopener">boardgamegeek.com</a>, connecte-toi et ouvre ta collection (menu de ton pseudo › <b>Collection</b>).</li>
+          <li>À côté de <b>Download</b>, clique sur <b>owned</b>. BGG t'envoie un lien vers le fichier dans ta messagerie GeekMail.</li>
+          <li>Télécharge le fichier <code>.csv</code> reçu, puis choisis-le ici.</li>
+        </ol>
         <div class="settings-row">
           <div class="settings-row__text">
-            <b>${SEED_GAMES.length} jeux fictifs</b>
-            <span>Couvrent toutes les catégories, complexités et durées : pratique pour tester les filtres et le tirage.</span>
+            <b>Jeux possédés, sans les extensions</b>
+            <span>Nombre de joueurs, durée, complexité (d'après le poids BGG), année et lien vers la fiche BGG.
+              Un jeu déjà présent est seulement complété, jamais écrasé.</span>
           </div>
-          <button type="button" class="btn btn--ghost" data-action="seed">Installer les jeux de démo</button>
+          <label class="btn btn--primary" style="cursor:pointer">
+            ${icons.upload} Choisir le fichier BGG
+            <input type="file" accept=".csv,text/csv" data-role="bgg-file" class="visually-hidden">
+          </label>
         </div>
+        <p class="field__hint">L'export de BGG ne contient ni les couvertures ni les catégories : les jeux importés arrivent dans « Autres », à classer au fil de l'eau.</p>
+      </section>
+
+      <section class="panel">
+        <div class="panel__head"><h2 class="panel__title">Données de démonstration</h2></div>
+        ${demoMarkup()}
       </section>
 
       ${legacyMarkup()}
@@ -164,16 +207,77 @@ export function renderSettings(root) {
   }
 
   function bind() {
-    qs('[data-action="export-json"]', root).addEventListener('click', () => {
+    qs('[data-action="export-json"]', root).addEventListener('click', async (e) => {
       if (!store.count()) { toast('Rien à exporter : la bibliothèque est vide.', 'error'); return; }
-      downloadText(timestampedName('rollup', 'json'), toJSON(store.getAll(), { players: store.players(), plays: store.plays() }), 'application/json;charset=utf-8');
-      toast('Export JSON téléchargé.', 'success');
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        // Les couvertures rangées sur le NAS sont réintégrées : le fichier se suffit à lui-même.
+        const games = await inlineCovers(store.getAll());
+        downloadText(timestampedName('rollup', 'json'), toJSON(games, { players: store.players(), plays: store.plays() }), 'application/json;charset=utf-8');
+        toast('Export JSON téléchargé, couvertures comprises.', 'success');
+      } catch (err) {
+        toast(err.message || 'Export impossible.', 'error', 6000);
+      } finally {
+        btn.disabled = false;
+      }
     });
 
     qs('[data-action="export-csv"]', root).addEventListener('click', () => {
       if (!store.count()) { toast('Rien à exporter : la bibliothèque est vide.', 'error'); return; }
-      downloadText(timestampedName('rollup', 'csv'), toCSV(store.getAll()), 'text/csv;charset=utf-8');
+      downloadText(timestampedName('rollup', 'csv'), toCSV(store.getAll(), ',', location.href), 'text/csv;charset=utf-8');
       toast('Export CSV téléchargé.', 'success');
+    });
+
+    /** Import d'un export BoardGameGeek (depuis son panneau ou l'import générique). */
+    async function importBGG(parsed) {
+      const { games, skipped } = parsed;
+      if (!games.length) {
+        toast('Aucun jeu possédé dans ce fichier BGG (extensions et listes de souhaits sont ignorées).', 'error', 6000);
+        return;
+      }
+      const preview = mergeBGG(store.getAll(), games);
+      if (!preview.added && !preview.completed) {
+        toast(`Rien de nouveau : les ${plural(games.length, 'jeu', 'jeux')} de ce fichier sont déjà dans ta bibliothèque.`, 'success', 6000);
+        return;
+      }
+      const ignored = [
+        skipped.expansions ? plural(skipped.expansions, 'extension') : '',
+        skipped.notOwned ? plural(skipped.notOwned, 'jeu non possédé', 'jeux non possédés') : '',
+      ].filter(Boolean).join(' et ');
+      const known = preview.completed + preview.unchanged;
+      const ok = await confirmDialog({
+        title: `Importer ${plural(games.length, 'jeu', 'jeux')} de BoardGameGeek ?`,
+        message: [
+          `${plural(preview.added, 'nouveau jeu', 'nouveaux jeux')} à ajouter.`,
+          known ? `${plural(known, 'jeu est', 'jeux sont')} déjà dans Rollup : ${known > 1 ? 'ils sont complétés' : 'il est complété'} (lien BGG, année) sans rien écraser.` : '',
+          ignored ? `${ignored} ${skipped.expansions + skipped.notOwned > 1 ? 'sont ignorés' : 'est ignoré'}.` : '',
+          store.isShared ? 'Une sauvegarde est faite juste avant sur le NAS.' : '',
+        ].filter(Boolean).join(' '),
+        confirmLabel: 'Importer',
+      });
+      if (!ok) return;
+      const done = await store.mergeWith((current) => mergeBGG(current, games));
+      toast(`${plural(done.added, 'jeu ajouté', 'jeux ajoutés')}${done.completed ? `, ${plural(done.completed, 'complété', 'complétés')}` : ''}. Leur catégorie est à choisir : BGG ne la fournit pas.`, 'success', 7000);
+      resetFilters();
+      uiState.lastDrawId = null;
+      render();
+    }
+
+    qs('[data-role="bgg-file"]', root).addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const parsed = parseBGGExport(await readTextFile(file));
+        if (!parsed) {
+          toast('Ce fichier ne ressemble pas à un export de collection BoardGameGeek (colonnes objectname et objectid attendues).', 'error', 7000);
+          return;
+        }
+        await importBGG(parsed);
+      } catch (err) {
+        toast(err.message || 'Import impossible.', 'error', 6000);
+      }
     });
 
     qs('[data-role="import-file"]', root).addEventListener('change', async (e) => {
@@ -183,6 +287,9 @@ export function renderSettings(root) {
 
       try {
         const text = await readTextFile(file);
+        // Un export BoardGameGeek choisi ici est reconnu et suit son propre import.
+        const bgg = parseBGGExport(text);
+        if (bgg) { await importBGG(bgg); return; }
         const games = parseImport(text, file.name);
         const backup = parseBackup(text, file.name);
 
@@ -237,7 +344,9 @@ export function renderSettings(root) {
       }
     });
 
-    qs('[data-action="seed"]', root).addEventListener('click', async () => {
+    qs('[data-action="remove-demo"]', root)?.addEventListener('click', () => removeDemoFlow(render));
+
+    qs('[data-action="seed"]', root)?.addEventListener('click', async () => {
       try {
         const { added, updated } = await store.merge(SEED_GAMES);
         await store.setMeta('seeded', true);

@@ -39,6 +39,7 @@ export const icons = {
   sun: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10m-1-5h2v3h-2zm0 17h2v3h-2zM2 11h3v2H2zm17 0h3v2h-3zM4.2 5.6l1.4-1.4 2.1 2.1-1.4 1.4zm12.1 12.1 1.4-1.4 2.1 2.1-1.4 1.4zM4.2 18.4l2.1-2.1 1.4 1.4-2.1 2.1zm12.1-12.1 2.1-2.1 1.4 1.4-2.1 2.1z"/></svg>',
   moon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.6 2.6a9.5 9.5 0 1 0 6.8 15.6A8 8 0 0 1 14.6 2.6"/></svg>',
   contrast: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20m0 2v16a8 8 0 0 1 0-16"/></svg>',
+  external: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3h7v7h-2V6.4l-8.3 8.3-1.4-1.4L17.6 5H14zM5 5h6v2H5v12h12v-6h2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg>',
 };
 
 /* ---------- Couverture ---------- */
@@ -194,6 +195,7 @@ export function confirmDialog({
   confirmLabel = 'Confirmer',
   cancelLabel = 'Annuler',
   danger = false,
+  option = null, // { label, checked } : case à cocher ; la promesse renvoie alors { option } ou false
 }) {
   return new Promise((resolve) => {
     const root = qs('#modal-root');
@@ -202,6 +204,12 @@ export function confirmDialog({
         <div class="modal__box">
           <h2 id="modal-title" style="font-size:1.15rem">${esc(title)}</h2>
           <p style="margin:0;color:var(--text-soft)">${esc(message)}</p>
+          ${option ? `
+          <label class="switch modal__option">
+            <input type="checkbox" data-act="option" ${option.checked ? 'checked' : ''}>
+            <span class="switch__track" aria-hidden="true"></span>
+            <span class="switch__label">${esc(option.label)}</span>
+          </label>` : ''}
           <div class="modal__actions">
             <button type="button" class="btn btn--ghost" data-act="cancel">${esc(cancelLabel)}</button>
             <button type="button" class="btn ${danger ? 'btn--danger' : 'btn--primary'}" data-act="ok">${esc(confirmLabel)}</button>
@@ -217,7 +225,9 @@ export function confirmDialog({
     };
     const onKey = (e) => { if (e.key === 'Escape') close(false); };
 
-    qs('[data-act="ok"]', root).addEventListener('click', () => close(true));
+    qs('[data-act="ok"]', root).addEventListener('click', () => close(
+      option ? { option: qs('[data-act="option"]', root).checked } : true,
+    ));
     qs('[data-act="cancel"]', root).addEventListener('click', () => close(false));
     qs('.modal', root).addEventListener('click', (e) => { if (e.target.classList.contains('modal')) close(false); });
     document.addEventListener('keydown', onKey);

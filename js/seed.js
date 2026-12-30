@@ -2,10 +2,10 @@
    seed.js — Jeux de démonstration (fictifs)
    Ils couvrent volontairement toutes les catégories, toutes les
    complexités et toutes les tranches de durée, pour tester les filtres.
-   Supprimables en un clic depuis la page Paramètres.
+   Marqués « démo » : retirables en un clic (bibliothèque ou Paramètres).
    ============================================================= */
 
-export const SEED_GAMES = [
+const LIST = [
   {
     name: 'Les Cités de Sable',
     minPlayers: 2, maxPlayers: 4, duration: 90,
@@ -91,3 +91,11 @@ export const SEED_GAMES = [
     description: 'Campagne narrative en plusieurs scénarios. Le gros morceau de l’étagère.',
   },
 ];
+
+/** Jeux de démonstration, marqués comme tels. */
+export const SEED_GAMES = LIST.map((g) => ({ ...g, demo: true }));
+
+const SEED_NAMES = new Set(LIST.map((g) => g.name.toLowerCase()));
+
+/** Vrai si ce nom est celui d'un jeu de démonstration (ils sont tous fictifs). */
+export const isSeedName = (name) => SEED_NAMES.has(String(name ?? '').trim().toLowerCase());

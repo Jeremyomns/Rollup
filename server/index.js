@@ -58,6 +58,12 @@ if (!checkDataDir()) {
   setTimeout(() => process.exit(1), 5000);
 } else {
   const db = openDatabase(DATA_DIR);
+  const done = db.startup;
+  if (done.preMigrationBackup) console.log(`[rollup] copie de la base avant mise à jour : ${path.relative(DATA_DIR, done.preMigrationBackup)}`);
+  if (done.migratedCovers) console.log(`[rollup] ${done.migratedCovers} couverture(s) rangée(s) en fichiers dans data/covers`);
+  if (done.markedDemo) console.log(`[rollup] ${done.markedDemo} jeu(x) de démo marqué(s)`);
+  if (done.healedCovers) console.log(`[rollup] ${done.healedCovers} couverture(s) recopiée(s) depuis backups/covers`);
+  if (done.prunedCovers) console.log(`[rollup] ${done.prunedCovers} couverture(s) inutilisée(s) rangée(s) (une copie reste dans backups/covers)`);
 
   /** Sauvegarde quotidienne : au démarrage si la dernière date de plus de 20 h, puis chaque heure on vérifie. */
   const autoBackup = () => {

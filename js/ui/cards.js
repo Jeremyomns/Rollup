@@ -11,6 +11,7 @@ export function gameCard(game) {
       <div class="game-card__media">
         ${coverMarkup(game)}
         ${game.favorite ? `<span class="game-card__fav" title="Favori" aria-label="Favori">${icons.star}</span>` : ''}
+        ${game.demo ? '<span class="game-card__demo" title="Jeu de démonstration, inventé">Démo</span>' : ''}
       </div>
       <div class="game-card__body">
         <h3 class="game-card__title">${esc(game.name)}</h3>

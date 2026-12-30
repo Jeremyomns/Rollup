@@ -205,6 +205,24 @@ export function createStore(initialAdapter = null) {
       .join('|') + `|${JSON.stringify(meta)}`;
   }
 
+  /**
+   * Écrit un jeu et garde la version renvoyée par le NAS : une couverture importée
+   * y devient un fichier (« covers/… »), plus légère à garder en mémoire et à renvoyer.
+   */
+  async function putGame(game) {
+    const saved = await adapter.put('games', game);
+    return saved?.id === game.id ? normalizeGame(saved) : game;
+  }
+
+  /**
+   * Après une écriture en bloc : sur le NAS, on relit la version enregistrée
+   * (couvertures rangées en fichiers) ; en local, `local()` met la mémoire à jour.
+   */
+  async function settle(local) {
+    if (adapter.shared) await loadAll();
+    else local();
+  }
+
   /** Ajoute ou remplace un élément en mémoire, après écriture réussie. */
   function keep(coll, item) {
     const others = data[coll].filter((x) => x.id !== item.id);
@@ -256,8 +274,8 @@ export function createStore(initialAdapter = null) {
     count() { return data.games.length; },
 
     async add(input) {
-      const game = normalizeGame({ ...input, id: null, createdAt: new Date().toISOString() });
-      await adapter.put('games', game);  // on écrit d'abord : en cas d'échec, rien ne change à l'écran
+      const draft = normalizeGame({ ...input, id: null, createdAt: new Date().toISOString() });
+      const game = await putGame(draft);  // on écrit d'abord : en cas d'échec, rien ne change à l'écran
       keep('games', game);
       notify();
       return game;
@@ -266,8 +284,7 @@ export function createStore(initialAdapter = null) {
     async update(id, patch) {
       const current = this.getById(id);
       if (!current) throw new Error('Jeu introuvable.');
-      const updated = normalizeGame({ ...current, ...patch, id, createdAt: current.createdAt });
-      await adapter.put('games', updated);
+      const updated = await putGame(normalizeGame({ ...current, ...patch, id, createdAt: current.createdAt }));
       keep('games', updated);
       notify();
       return updated;
@@ -293,7 +310,7 @@ export function createStore(initialAdapter = null) {
     async replaceAll(list) {
       const next = list.map(normalizeGame).filter((g) => g.name);
       await adapter.replaceAll('games', next);
-      data.games = byCreation(next);
+      await settle(() => { data.games = byCreation(next); });
       notify();
       return data.games;
     },
@@ -328,9 +345,53 @@ export function createStore(initialAdapter = null) {
         }
       }
       await adapter.replaceAll('games', next);
-      data.games = byCreation(next);
+      await settle(() => { data.games = byCreation(next); });
       notify();
       return { added, updated };
+    },
+
+    /**
+     * Applique `fn(jeux actuels) → nouvelle liste` en partant de l'état le plus récent
+     * (import BoardGameGeek). Sur le NAS, une copie de sécurité est faite avant.
+     */
+    async mergeWith(fn) {
+      if (adapter.shared) await this.reload({ silent: true });
+      const result = fn(data.games);
+      const next = result.games.map(normalizeGame).filter((g) => g.name);
+      await adapter.replaceAll('games', next);
+      await settle(() => { data.games = byCreation(next); });
+      notify();
+      return result;
+    },
+
+    /* ----- Jeux de démonstration ----- */
+    demoGames() { return data.games.filter((g) => g.demo); },
+
+    /** Parties enregistrées sur les jeux de démo. */
+    demoPlays() {
+      const ids = new Set(this.demoGames().map((g) => g.id));
+      return data.plays.filter((p) => ids.has(p.gameId));
+    },
+
+    /**
+     * Retire les jeux de démo en une fois (et, si demandé, leurs parties).
+     * Les vrais jeux et le reste de l'historique ne sont pas touchés.
+     */
+    async removeDemo({ withPlays = false } = {}) {
+      if (adapter.shared) await this.reload({ silent: true });
+      const demoIds = new Set(this.demoGames().map((g) => g.id));
+      if (!demoIds.size) return { games: 0, plays: 0 };
+      const keptGames = data.games.filter((g) => !demoIds.has(g.id));
+      const keptPlays = withPlays ? data.plays.filter((p) => !demoIds.has(p.gameId)) : data.plays;
+      const removedPlays = data.plays.length - keptPlays.length;
+      if (removedPlays) await adapter.replaceAll('plays', keptPlays);
+      await adapter.replaceAll('games', keptGames);
+      await settle(() => {
+        data.games = byCreation(keptGames);
+        data.plays = sortPlays(keptPlays);
+      });
+      notify();
+      return { games: demoIds.size, plays: removedPlays };
     },
 
     /** Restaure une sauvegarde complète (jeux, joueurs, parties). */
@@ -341,9 +402,11 @@ export function createStore(initialAdapter = null) {
         plays: (library.plays ?? []).map(normalizePlay).filter((p) => p.gameId || p.gameName),
       };
       await adapter.restore(next);
-      data.games = byCreation(next.games);
-      data.players = sortPlayers(next.players);
-      data.plays = sortPlays(next.plays);
+      await settle(() => {
+        data.games = byCreation(next.games);
+        data.players = sortPlayers(next.players);
+        data.plays = sortPlays(next.plays);
+      });
       notify();
       return { games: next.games.length, players: next.players.length, plays: next.plays.length };
     },

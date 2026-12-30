@@ -3,7 +3,7 @@
    ============================================================= */
 
 import { store, legacyLocalGames, legacyAlreadyHandled, markLegacyHandled } from './store.js';
-import { SEED_GAMES } from './seed.js';
+import { SEED_GAMES, isSeedName } from './seed.js';
 import { startRouter, refresh, currentPath } from './router.js';
 import { installCoverFallback, installModalKeyboard, toast, confirmDialog, qs } from './ui/dom.js';
 import { initTheme } from './ui/theme.js';
@@ -39,6 +39,18 @@ async function firstRun() {
   await store.setMeta('seeded', true);
 }
 
+/**
+ * Mode local : les jeux de démo installés avant la 0.4.0 reçoivent leur marque « démo »
+ * (sur le NAS, le serveur s'en charge au démarrage).
+ */
+async function markLocalDemo() {
+  if (store.isShared || store.getMeta('demoMarked', false)) return;
+  for (const game of store.getAll()) {
+    if (!game.demo && isSeedName(game.name)) await store.update(game.id, { demo: true });
+  }
+  await store.setMeta('demoMarked', true);
+}
+
 async function bootstrap() {
   installCoverFallback();
   installModalKeyboard();
@@ -47,6 +59,7 @@ async function bootstrap() {
   try {
     await store.init();
     await firstRun();
+    await markLocalDemo();
   } catch (err) {
     console.error('[app] initialisation des données impossible :', err);
     toast(err.message || 'Les données n’ont pas pu être chargées.', 'error', 8000);

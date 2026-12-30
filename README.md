@@ -55,19 +55,22 @@ rollup/
 │   ├── history.js             LOGIQUE MÉTIER des parties : joueurs, validation, classement, dates
 │   ├── store.js               DONNÉES : adaptateurs NAS (API) et local (LocalStorage)
 │   ├── io.js                  Import/export JSON et CSV, redimensionnement des images
-│   ├── seed.js                Les 12 jeux de démonstration
+│   ├── bgg.js                 Import de la collection BoardGameGeek (export CSV)
+│   ├── seed.js                Les 12 jeux de démonstration (marqués « démo »)
 │   ├── state.js               État d'interface partagé (filtres, tri, dernier tirage)
-│   ├── ui/                    dom.js, filters.js, dice.js, cards.js, theme.js,
+│   ├── ui/                    dom.js, filters.js, dice.js, cards.js, theme.js, demo.js,
 │   │                          plays.js (listes, classement), play-dialog.js (« On y a joué »)
 │   └── pages/                 home.js, library.js, form.js, detail.js, plays.js, settings.js
 ├── server/                    SERVEUR (exécuté dans le conteneur)
 │   ├── index.js               Démarrage, contrôle du dossier de données, sauvegarde quotidienne
-│   ├── app.js                 API REST + fichiers de l'interface
-│   └── db.js                  Base SQLite et sauvegardes
+│   ├── app.js                 API REST, couvertures et fichiers de l'interface
+│   ├── db.js                  Base SQLite, migrations au démarrage, sauvegardes
+│   └── covers.js              Couvertures rangées en fichiers (data/covers)
 ├── tests/
 │   ├── logic.test.mjs         29 tests de la logique des jeux (filtres, tirage, CSV)
 │   ├── history.test.mjs       12 tests des parties et du classement
-│   └── server.test.mjs        13 tests du serveur (API, sauvegardes, sécurité des fichiers)
+│   ├── server.test.mjs        15 tests du serveur (API, sauvegardes, sécurité des fichiers)
+│   └── collection.test.mjs    19 tests : couvertures, migration 0.3 → 0.4, démo, import BGG
 ├── .github/workflows/
 │   └── image.yml              Teste l'image comme sur le NAS, puis la publie à chaque version
 ├── Dockerfile
@@ -89,7 +92,9 @@ Couvre les bornes des tranches de durée, la combinaison des filtres, la règle
 « le tirage ne sort jamais des filtres actifs », les aller-retours CSV / JSON, et côté
 serveur : création/modification/suppression, normalisation, remplacement atomique avec
 sauvegarde préalable, restauration d'une sauvegarde, refus des requêtes trop lourdes, et
-le fait que ni le code du serveur ni la base ne sont jamais servis.
+le fait que ni le code du serveur ni la base ne sont jamais servis. Depuis la 0.4.0 :
+couvertures rangées en fichiers (et seulement de vraies images), migration d'une base 0.3,
+recopie et rangement des couvertures au démarrage, import BoardGameGeek et jeux de démo.
 
 À chaque envoi sur GitHub, le circuit `image.yml` relance ces tests, construit l'image,
 la démarre **avec `docker-compose.nas.yml`** (dossier de données appartenant à `1000:10`),
@@ -105,7 +110,7 @@ Le NAS la télécharge : pas de SSH, pas de code à copier.
 
 1. Le même numéro doit figurer dans `package.json` (`"version"`) et à la fin de la ligne
    `image:` de [`docker-compose.nas.yml`](docker-compose.nas.yml).
-2. Sur GitHub : **Releases** → **Draft a new release** → étiquette `v0.3.1`
+2. Sur GitHub : **Releases** → **Draft a new release** → étiquette `v0.4.0`
    (même numéro, précédé d'un `v`), cible `main` → **Publish release**.
 3. Onglet **Actions** : « Tester et publier l'image » passe au vert en quelques minutes.
    La publication est refusée si les numéros ne concordent pas.
@@ -151,6 +156,12 @@ navigateur → Ajouter au NAS** les fusionne (un jeu du même nom est mis à jou
 
 Revenir en arrière : remettre l'ancien numéro et redéployer.
 
+Passage de la 0.3 à la 0.4.0 : au premier démarrage, les couvertures importées sortent de la
+base pour devenir des fichiers (`data/covers`) et les jeux de démo reçoivent leur marque. Juste
+avant, une copie de la base intacte est faite dans `backups/avant-remplacement` (le journal du
+conteneur l'indique). Pour revenir à la 0.3.1, remettre `0.3.1` **et** restaurer cette copie
+(voir ci-dessous) : la 0.3.1 ne sait pas lire les couvertures rangées en fichiers.
+
 ### Sauvegardes et restauration
 
 Tout est dans `docker/rollup/data` :
@@ -158,13 +169,20 @@ Tout est dans `docker/rollup/data` :
 | Fichier / dossier | Contenu |
 |---|---|
 | `rollup.db` (+ `-wal`, `-shm`) | la base en service |
+| `covers/` | les couvertures importées, une image par fichier (nom = empreinte du contenu) |
 | `backups/auto/` | une copie par jour (14 gardées) |
 | `backups/avant-remplacement/` | copie faite avant chaque import « remplacer » ou vidage (10 gardées) |
 | `backups/manuelle/` | bouton **Paramètres → Sauvegarder** (30 gardées) |
+| `backups/covers/` | les couvertures, recopiées à chaque sauvegarde (jamais effacées) |
+
+Le dossier `backups/` se suffit donc à lui-même : c'est lui qu'il faut copier hors du NAS.
 
 Restaurer : arrêter le projet `rollup` (attendre l'arrêt), supprimer `rollup.db`,
 `rollup.db-wal` et `rollup.db-shm`, copier la sauvegarde choisie dans `data` en la renommant
-`rollup.db`, puis relancer le projet. Pour une copie hors du NAS, garder aussi un export JSON.
+`rollup.db`, puis relancer le projet. Au démarrage, les couvertures dont la base a besoin et qui
+manqueraient dans `covers/` sont recopiées depuis `backups/covers/`. Une couverture qui ne sert
+plus (jeu supprimé, image remplacée) est retirée de `covers/` seulement si sa copie existe dans
+`backups/covers/`. Pour une copie hors du NAS, garder aussi un export JSON, qui contient les images.
 
 ### Accès hors de chez soi
 
@@ -195,13 +213,16 @@ Un jeu est stocké sous cette forme :
 | Champ | Type | Remarque |
 |---|---|---|
 | `name` | texte | obligatoire |
-| `image` | texte | URL `https://…` ou image importée (data URL) ; tout format, toujours affichée en entier |
+| `image` | texte | URL `https://…`, ou image importée : envoyée en data URL, rangée par le serveur dans `data/covers` (`covers/<empreinte>.jpg`) ; toujours affichée en entier |
 | `minPlayers` / `maxPlayers` | entier | le filtre « joueurs » teste `min ≤ n ≤ max` |
 | `duration` | entier | minutes |
 | `category` | `strategie`, `cooperation`, `ambiance`, `reflexion`, `familial`, `cartes`, `autres` |
 | `complexity` | `facile`, `intermediaire`, `expert` |
 | `description` | texte | commentaire personnel |
 | `favorite` / `played` | booléen | utilisés par les filtres |
+| `year` | entier ou vide | année de sortie (facultatif) |
+| `bggId` | texte | numéro de la fiche BoardGameGeek (facultatif ; un lien collé est reconnu) |
+| `demo` | booléen | jeu de démonstration, retirable en un clic |
 
 **Parties.** Une partie retient le jeu (et une copie de son nom, pour que l'historique reste
 lisible si le jeu est supprimé), la date, les joueurs, et soit le ou les gagnants (plusieurs en
@@ -213,6 +234,13 @@ puis au nombre de parties. Une partie sans gagnant noté ne fait baisser personn
 coopératives comptent dans les parties jouées sans entrer dans les victoires. Périodes : ce
 mois, cette année, depuis toujours. Un joueur qui a des parties ne peut pas être supprimé
 (seulement renommé, et l'historique suit).
+
+**Couvertures.** Une image importée depuis un appareil est réduite par le navigateur
+(1000 px de côté sur le NAS, 600 px en mode local), envoyée au serveur, qui la range en fichier
+et ne garde que son chemin. Le fichier est servi sur `/covers/<nom>` avec un cache d'un an :
+le nom change si l'image change. Les listes restent légères quel que soit le nombre de jeux.
+Seuls les JPEG, PNG, WebP et GIF dont le contenu correspond au format annoncé sont rangés ;
+le reste (SVG, URL) est gardé tel quel.
 
 **API** (utilisée par l'interface) : `GET /api/info`, `GET /api/revision` ; pour chaque collection `games`,
 `players` et `plays` : `GET /api/<collection>`, `PUT /api/<collection>/:id`,
@@ -236,7 +264,24 @@ modifier la bibliothèque. C'est voulu pour cette version (usage à la maison).
 français ou anglais sont reconnus (`nom`, `joueurs min`, `durée`, `catégorie`…), le
 séparateur `,` `;` ou tabulation est détecté automatiquement, et tu choisis entre
 *ajouter* et *remplacer*. Un export JSON complet propose de **tout restaurer** (jeux, joueurs
-et historique) ou de n'ajouter que les jeux.
+et historique) ou de n'ajouter que les jeux. L'export JSON réintègre les couvertures rangées
+sur le NAS : il se suffit à lui-même. L'export CSV donne pour elles un lien complet vers le NAS,
+reconnu si le fichier est réimporté.
+
+**BoardGameGeek.** Paramètres → *Importer ma collection BoardGameGeek*. Sur BGG : ta collection
+→ *Download* → *owned* ; BGG envoie le lien du fichier `.csv` dans la messagerie GeekMail.
+Sont repris : nom, nombre de joueurs, durée, complexité (poids BGG : moins de 2 = Facile,
+moins de 3 = Intermédiaire, au-delà = Expert), année, numéro de fiche, « déjà joué » si BGG
+compte des parties, et ton commentaire BGG. Extensions et jeux non possédés (souhaits, anciens
+jeux) sont ignorés. Un jeu déjà présent (même numéro BGG ou même nom, sans tenir compte des
+majuscules ni des accents) est seulement complété, jamais écrasé ; réimporter le même fichier
+ne change rien. L'export de BGG ne contient ni les couvertures ni les catégories : les jeux
+arrivent dans « Autres ». Une sauvegarde est faite juste avant l'import.
+
+**Jeux de démo.** Les 12 jeux d'exemple portent la marque `demo` (et une pastille « Démo »).
+Tant qu'il y en a, la bibliothèque affiche un bandeau *Retirer les jeux de démo* ; les parties
+notées sur ces jeux peuvent partir avec eux (case cochée par défaut). Les jeux de démo installés
+avant la 0.4.0 sont reconnus et marqués une fois, au premier démarrage.
 
 ## 7. Faire évoluer le projet
 

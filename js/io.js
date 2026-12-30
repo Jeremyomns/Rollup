@@ -1,18 +1,20 @@
 /* =============================================================
    io.js — Import / export de la bibliothèque (JSON et CSV)
+   (export BoardGameGeek : voir bgg.js)
    + lecture et redimensionnement des images de couverture.
    ============================================================= */
 
-import { CATEGORIES, COMPLEXITIES } from './model.js';
+import { CATEGORIES, COMPLEXITIES, COVER_PATH } from './model.js';
 
 /* ---------- Champs exportés (ordre des colonnes CSV) ---------- */
 const FIELDS = [
   'name', 'image', 'minPlayers', 'maxPlayers', 'duration',
   'category', 'complexity', 'description', 'favorite', 'played',
+  'year', 'bggId',
 ];
 
 /** Normalise un intitulé de colonne : « Durée (min) » → « duree(min) » */
-const slug = (s) =>
+export const slug = (s) =>
   String(s ?? '')
     .normalize('NFD').replace(/[̀-ͯ]/g, '')
     .toLowerCase().replace(/[\s_-]+/g, '');
@@ -29,6 +31,8 @@ const HEADER_ALIASES = {
   description: ['description', 'commentaire', 'commentaires', 'notes', 'note'],
   favorite:    ['favorite', 'favori', 'favoris', 'coupdecoeur'],
   played:      ['played', 'joue', 'dejajoue', 'deja'],
+  year:        ['year', 'annee', 'anneedesortie', 'sortie'],
+  bggId:       ['bggid', 'boardgamegeek', 'bgg', 'lienbgg'],
 };
 
 /* =============================================================
@@ -58,13 +62,54 @@ function csvCell(value, delimiter) {
   return /["\n\r]/.test(s) || s.includes(delimiter) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-export function toCSV(games, delimiter = ',') {
+/**
+ * Export CSV. Une couverture rangée sur le NAS (« covers/… ») devient un lien complet
+ * (`baseUrl`), utilisable dans un tableur et reconnu si le fichier est réimporté.
+ */
+export function toCSV(games, delimiter = ',', baseUrl = '') {
   const lines = [FIELDS.join(delimiter)];
   for (const g of games) {
-    lines.push(FIELDS.map((f) => csvCell(g[f], delimiter)).join(delimiter));
+    const row = { ...g };
+    if (baseUrl && COVER_PATH.test(row.image)) row.image = new URL(row.image, baseUrl).href;
+    lines.push(FIELDS.map((f) => csvCell(row[f], delimiter)).join(delimiter));
   }
   // Le BOM permet à Excel d'ouvrir le fichier en UTF-8 sans casser les accents.
   return `﻿${lines.join('\r\n')}`;
+}
+
+/**
+ * Sauvegarde JSON autonome : les couvertures rangées sur le NAS y sont réintégrées
+ * (data URL), pour qu'une restauration sur une autre installation retrouve ses images.
+ * Une couverture illisible garde son chemin plutôt que de faire échouer l'export.
+ */
+export async function inlineCovers(games, fetchImpl = fetch) {
+  const cache = new Map();
+  const toDataURL = (blob) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error);
+    reader.onload = () => resolve(String(reader.result));
+    reader.readAsDataURL(blob);
+  });
+  const load = (path) => {
+    if (!cache.has(path)) {
+      cache.set(path, (async () => {
+        try {
+          const res = await fetchImpl(path);
+          return res.ok ? await toDataURL(await res.blob()) : path;
+        } catch { return path; }
+      })());
+    }
+    return cache.get(path);
+  };
+  const out = [];
+  // Quatre à la fois : rapide sans saturer le NAS.
+  for (let i = 0; i < games.length; i += 4) {
+    const batch = games.slice(i, i + 4);
+    out.push(...await Promise.all(batch.map(async (g) => (
+      COVER_PATH.test(g.image) ? { ...g, image: await load(g.image) } : g
+    ))));
+  }
+  return out;
 }
 
 /** Déclenche le téléchargement d'un contenu texte. */
@@ -91,7 +136,7 @@ export function timestampedName(base, ext) {
    ============================================================= */
 
 /** Analyseur CSV tolérant (guillemets, retours à la ligne dans les cellules). */
-function parseCSV(text) {
+export function parseCSV(text) {
   const clean = text.replace(/^﻿/, '');
   const firstLine = clean.split(/\r?\n/)[0] ?? '';
   // Détection du séparateur : virgule, point-virgule ou tabulation.
@@ -154,6 +199,8 @@ function rowToGame(headers, cells) {
     description: get('description'),
     favorite: get('favorite'),
     played: get('played'),
+    year: get('year'),
+    bggId: get('bggId'),
   };
 }
 

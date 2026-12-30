@@ -59,7 +59,7 @@ jobs:
           for i in $(seq 1 30); do curl -fsS "$base/healthz" >/dev/null && break; sleep 1; done
           curl -fsS "$base/healthz"
           curl -fsS "$base/" | grep -q '<title>Rollup'
-          for path in /js/app.js /js/store.js /js/history.js /js/ui/dice.js /js/ui/play-dialog.js /js/pages/plays.js /css/styles.css /assets/favicon.svg /manifest.webmanifest; do
+          for path in /js/app.js /js/store.js /js/history.js /js/bgg.js /js/ui/dice.js /js/ui/demo.js /js/ui/play-dialog.js /js/pages/plays.js /css/styles.css /assets/favicon.svg /manifest.webmanifest; do
             code=$(curl -s -o /dev/null -w '%{http_code}' "$base$path")
             echo "$path → $code"
             test "$code" = 200
@@ -77,6 +77,23 @@ jobs:
           curl -fsS -X PUT "$base/api/plays/ci-j" -H 'Content-Type: application/json' \
             -d "{\"gameId\":\"ci-1\",\"date\":\"$(date +%F)\",\"playerIds\":[\"ci-p\"],\"winnerIds\":[\"ci-p\"]}" | grep -q 'ci-j'
 
+      - name: Couverture envoyée → fichier dans /data/covers (système en lecture seule)
+        run: |
+          base=http://127.0.0.1:8085
+          png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+          cover=$(curl -fsS -X PUT "$base/api/games/ci-2" -H 'Content-Type: application/json' \
+            -d "{\"name\":\"Jeu illustré\",\"minPlayers\":2,\"maxPlayers\":4,\"duration\":30,\"image\":\"data:image/png;base64,$png\"}" \
+            | grep -oE 'covers/[a-f0-9]{32}\.png')
+          echo "couverture : $cover"
+          echo "$cover" > /tmp/cover-path
+          curl -fsS -D /tmp/headers -o /tmp/cover.png "$base/$cover"
+          grep -qi '^content-type: image/png' /tmp/headers
+          grep -qi '^cache-control:.*immutable' /tmp/headers
+          test "$(base64 -w0 /tmp/cover.png)" = "$png"
+          curl -fsS -X POST "$base/api/backups" | grep -q '"file"'
+          sudo ls -l /tmp/rollup-data/covers /tmp/rollup-data/backups/covers
+          sudo test -f "/tmp/rollup-data/backups/$cover"
+
       - name: Les données survivent à la recréation du conteneur
         run: |
           docker compose -f /tmp/compose.yml down
@@ -85,6 +102,7 @@ jobs:
           curl -fsS http://127.0.0.1:8085/api/games | grep -q 'Jeu de la CI'
           curl -fsS http://127.0.0.1:8085/api/plays | grep -q 'ci-j'
           curl -fsS http://127.0.0.1:8085/api/players | grep -q 'Joueur CI'
+          curl -fsS -o /dev/null "http://127.0.0.1:8085/$(cat /tmp/cover-path)"
           sudo ls -l /tmp/rollup-data /tmp/rollup-data/backups/auto
           sudo sh -c 'ls /tmp/rollup-data/backups/auto/*.db' >/dev/null
 
