@@ -1,9 +1,9 @@
 name: Tester et publier l'image
 
-# - À chaque envoi sur main et à chaque pull request : on construit l'image
-#   et on la lance exactement comme sur le NAS, pour vérifier qu'elle répond.
-# - Quand une étiquette du type v0.1.0 est créée (via une « Release » GitHub) :
-#   on publie en plus l'image sur ghcr.io, que le NAS télécharge.
+# - À chaque envoi sur main et à chaque pull request : tests, puis l'image est
+#   lancée exactement comme sur le NAS (même fichier compose) et vérifiée.
+# - Quand une étiquette du type v0.2.0 est créée (via une « Release » GitHub) :
+#   l'image est en plus publiée sur ghcr.io, d'où le NAS la télécharge.
 on:
   push:
     branches: [main]
@@ -27,10 +27,10 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
 
-      - name: Tests de la logique métier
-        run: node tests/logic.test.mjs
+      - name: Tests (logique métier et serveur)
+        run: npm test
 
       - uses: docker/setup-buildx-action@v4
 
@@ -43,24 +43,45 @@ jobs:
 
       - name: Lancer avec la configuration du NAS
         run: |
-          # On reprend le fichier collé dans UGOS, en remplaçant seulement l'image.
-          sed -E 's#ghcr.io/jeremyomns/rollup:[^[:space:]]+#rollup:test#' docker-compose.nas.yml > /tmp/compose.yml
+          # Dossier de données appartenant à 1000:10, comme celui créé dans l'app Fichiers.
+          mkdir -p /tmp/rollup-data && sudo chown 1000:10 /tmp/rollup-data
+          # On reprend le fichier collé dans UGOS, en remplaçant l'image et le chemin du NAS.
+          sed -E -e 's#ghcr.io/jeremyomns/rollup:[^[:space:]]+#rollup:test#' \
+                 -e 's#/volume1/docker/rollup/data#/tmp/rollup-data#' \
+                 docker-compose.nas.yml > /tmp/compose.yml
           grep -q 'image: rollup:test' /tmp/compose.yml
+          grep -q '/tmp/rollup-data:/data' /tmp/compose.yml
           docker compose -f /tmp/compose.yml up -d
 
-      - name: Vérifier que l'appli répond
+      - name: Vérifier l'interface et l'API
         run: |
           base=http://127.0.0.1:8085
           for i in $(seq 1 30); do curl -fsS "$base/healthz" >/dev/null && break; sleep 1; done
           curl -fsS "$base/healthz"
           curl -fsS "$base/" | grep -q '<title>Rollup'
-          for path in /js/app.js /js/ui/dice.js /css/styles.css /assets/favicon.svg /manifest.webmanifest; do
+          for path in /js/app.js /js/store.js /js/ui/dice.js /css/styles.css /assets/favicon.svg /manifest.webmanifest; do
             code=$(curl -s -o /dev/null -w '%{http_code}' "$base$path")
             echo "$path → $code"
             test "$code" = 200
           done
-          curl -sI "$base/js/app.js" | grep -i '^content-type: .*javascript'
-          curl -sI "$base/" | grep -i '^x-content-type-options: nosniff'
+          for path in /server/db.js /package.json /data/rollup.db; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$base$path")
+            echo "$path → $code (doit rester caché)"
+            test "$code" = 404
+          done
+          version=$(node -p "require('./package.json').version")
+          curl -fsS "$base/api/info" | grep -q "\"version\":\"$version\""
+          curl -fsS -X PUT "$base/api/games/ci-1" -H 'Content-Type: application/json' \
+            -d '{"name":"Jeu de la CI","minPlayers":2,"maxPlayers":4,"duration":30}' | grep -q 'Jeu de la CI'
+
+      - name: Les données survivent à la recréation du conteneur
+        run: |
+          docker compose -f /tmp/compose.yml down
+          docker compose -f /tmp/compose.yml up -d
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8085/healthz >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8085/api/games | grep -q 'Jeu de la CI'
+          sudo ls -l /tmp/rollup-data /tmp/rollup-data/backups/auto
+          sudo sh -c 'ls /tmp/rollup-data/backups/auto/*.db' >/dev/null
 
       - name: Attendre l'état « healthy »
         run: |
@@ -72,9 +93,19 @@ jobs:
           done
           exit 1
 
+      - name: Mauvais « user » → le journal donne la ligne à recopier
+        run: |
+          docker compose -f /tmp/compose.yml down
+          sed -i 's#user: "1000:10"#user: "1234:1234"#' /tmp/compose.yml
+          docker compose -f /tmp/compose.yml up -d
+          sleep 4
+          docker logs rollup 2>&1 | tee /tmp/log.txt
+          grep -q 'user: "1000:10"' /tmp/log.txt
+          docker compose -f /tmp/compose.yml down
+
       - name: Journal du conteneur
-        if: always()
-        run: docker logs rollup 2>&1 | tail -40
+        if: failure()
+        run: docker logs rollup 2>&1 | tail -60 || true
 
   publier:
     name: Publier l'image
@@ -87,13 +118,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Vérifier que docker-compose.nas.yml pointe sur cette version
+      - name: Vérifier que les numéros de version concordent
         run: |
-          attendu="image: ${IMAGE}:${GITHUB_REF_NAME#v}"
-          if ! grep -qx "    $attendu" docker-compose.nas.yml; then
-            echo "docker-compose.nas.yml doit contenir « $attendu » avant de publier ${GITHUB_REF_NAME}."
-            exit 1
-          fi
+          version="${GITHUB_REF_NAME#v}"
+          test "$(node -p "require('./package.json').version")" = "$version" || {
+            echo "package.json doit indiquer la version $version avant de publier ${GITHUB_REF_NAME}."; exit 1; }
+          attendu="image: ${IMAGE}:${version}"
+          grep -qx "    $attendu" docker-compose.nas.yml || {
+            echo "docker-compose.nas.yml doit contenir « $attendu » avant de publier ${GITHUB_REF_NAME}."; exit 1; }
 
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4

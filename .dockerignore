@@ -1,10 +1,11 @@
 .git
 .gitignore
+.github
 README.md
 tests
+data
 node_modules
 *.log
 .DS_Store
 docker-compose.yml
-.github
 docker-compose.nas.yml

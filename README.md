@@ -4,29 +4,32 @@ Catalogue personnel de jeux de société : enregistrer sa collection, la filtrer
 (nombre de joueurs présents, durée, catégorie, complexité, favoris, déjà joué)
 et laisser le hasard trancher avec le bouton **« Trouve-moi un jeu »**.
 
-- 100 % front-end : HTML, CSS et JavaScript natifs (modules ES), **aucune étape de build**
-- Données stockées dans le navigateur (LocalStorage), import/export JSON et CSV
+- Interface en HTML, CSS et JavaScript natifs (modules ES), **aucune étape de build**
+- Petit serveur Node **sans aucune dépendance** (`node:http` + `node:sqlite`) :
+  la bibliothèque est rangée dans une base SQLite sur le NAS, **commune à tous les appareils**
+- Sauvegardes automatiques quotidiennes, import/export JSON et CSV
 - Responsive : grille de 3 cartes par ligne sur ordinateur, 2 sur mobile
-- Dockerisé (nginx), prêt pour un hébergement sur serveur perso
+- Image Docker publiée sur `ghcr.io/jeremyomns/rollup`, installable depuis l'app Docker d'UGOS
 
 ## 1. Lancer en local
 
-L'application utilise des modules ES : il faut la servir en HTTP
-(un double-clic sur `index.html` ne fonctionne pas, le navigateur bloque les modules en `file://`).
-
 ```bash
-# Option 1 — Python (déjà installé sur macOS et Linux)
+# Avec le serveur (comme sur le NAS) — Node 22.13 ou plus récent
 cd rollup
+npm run dev
+# → http://localhost:3000   (données dans le dossier data/ du projet)
+
+# Sans serveur, pour un simple coup d'œil
 python3 -m http.server 8080
-# → http://localhost:8080
+# → http://localhost:8080   (mode local : données dans le navigateur)
 
-# Option 2 — Node, sans rien installer durablement
-npx serve . -l 8080
-
-# Option 3 — Docker
+# Avec Docker
 docker compose up -d --build
 # → http://localhost:8080
 ```
+
+L'appli détecte seule le serveur : s'il répond, la bibliothèque est partagée ;
+sinon elle passe en **mode local** (stockage du navigateur). Les Paramètres indiquent le mode actif.
 
 Au premier lancement, 12 jeux fictifs sont installés pour que l'application ne soit pas vide.
 Ils se suppriment en un clic depuis **Paramètres → Tout supprimer** (ils ne reviennent pas ensuite).
@@ -37,127 +40,149 @@ Ils se suppriment en un clic depuis **Paramètres → Tout supprimer** (ils ne r
 rollup/
 ├── index.html                 Coquille de l'application (en-tête, nav, conteneur)
 ├── manifest.webmanifest       Installation sur l'écran d'accueil mobile
+├── package.json               Version de l'appli et commandes (aucune dépendance)
 ├── css/
 │   └── styles.css             Feuille de style unique (variables de design en haut)
 ├── assets/
 │   └── favicon.svg            Logo
-├── js/
-│   ├── app.js                 Point d'entrée : init des données, lancement du routeur
+├── js/                        INTERFACE (exécutée dans le navigateur)
+│   ├── app.js                 Point d'entrée : données, premier lancement, routeur
 │   ├── router.js              Routeur par hash (#/...)
 │   ├── model.js               LOGIQUE MÉTIER : référentiels, validation, filtres, tirage
-│   ├── store.js               DONNÉES : persistance LocalStorage (adaptateur remplaçable)
+│   ├── store.js               DONNÉES : adaptateurs NAS (API) et local (LocalStorage)
 │   ├── io.js                  Import/export JSON et CSV, redimensionnement des images
 │   ├── seed.js                Les 12 jeux de démonstration
 │   ├── state.js               État d'interface partagé (filtres, tri, dernier tirage)
-│   ├── ui/
-│   │   ├── dom.js             Briques communes : échappement, icônes, badges, toasts, modale
-│   │   ├── filters.js         Panneau de filtres partagé Accueil / Bibliothèque
-│   │   ├── dice.js            Lancer de dé 3D affiché pendant le tirage
-│   │   └── cards.js           Carte de jeu et grille
-│   └── pages/
-│       ├── home.js            Accueil : compteurs, filtres, « Trouve-moi un jeu »
-│       ├── library.js         Ma bibliothèque : recherche, tri, grille
-│       ├── form.js            Ajouter / modifier un jeu
-│       ├── detail.js          Fiche jeu
-│       └── settings.js        Paramètres : sauvegarde, import, stockage
+│   ├── ui/                    dom.js, filters.js, dice.js, cards.js
+│   └── pages/                 home.js, library.js, form.js, detail.js, settings.js
+├── server/                    SERVEUR (exécuté dans le conteneur)
+│   ├── index.js               Démarrage, contrôle du dossier de données, sauvegarde quotidienne
+│   ├── app.js                 API REST + fichiers de l'interface
+│   └── db.js                  Base SQLite et sauvegardes
 ├── tests/
-│   └── logic.test.mjs         29 tests de la logique métier (filtres, tirage, CSV)
+│   ├── logic.test.mjs         29 tests de la logique métier (filtres, tirage, CSV)
+│   └── server.test.mjs        10 tests du serveur (API, sauvegardes, sécurité des fichiers)
 ├── .github/workflows/
-│   └── image.yml              Teste l'image, puis la publie sur ghcr.io à chaque version
+│   └── image.yml              Teste l'image comme sur le NAS, puis la publie à chaque version
 ├── Dockerfile
 ├── docker-compose.yml         Compose qui compile l'image (Mac, Dokploy)
-├── docker-compose.nas.yml     Compose à coller dans UGOS (image publiée, rien à compiler)
-└── nginx.conf
+└── docker-compose.nas.yml     Compose à coller dans UGOS (image publiée, rien à compiler)
 ```
 
-Les trois couches sont séparées : **données** (`store.js`), **logique métier** (`model.js`,
-sans aucune référence au DOM) et **interface** (`ui/`, `pages/`). Une page ne lit jamais
-LocalStorage directement, et `model.js` est testable en Node sans navigateur.
+`js/model.js` est partagé par le navigateur **et** le serveur : la forme d'un jeu et
+ses règles de validation ne sont écrites qu'une fois. Les pages ne parlent qu'au `store`,
+qui choisit l'adaptateur (NAS ou local) au démarrage.
 
 ## 3. Tests
 
 ```bash
-node tests/logic.test.mjs
+npm test
 ```
 
 Couvre les bornes des tranches de durée, la combinaison des filtres, la règle
-« le tirage ne sort jamais des filtres actifs », la normalisation des données
-et les aller-retours CSV / JSON (y compris virgules et guillemets dans les cellules).
+« le tirage ne sort jamais des filtres actifs », les aller-retours CSV / JSON, et côté
+serveur : création/modification/suppression, normalisation, remplacement atomique avec
+sauvegarde préalable, restauration d'une sauvegarde, refus des requêtes trop lourdes, et
+le fait que ni le code du serveur ni la base ne sont jamais servis.
 
-## 4. Déploiement sur le serveur perso
+À chaque envoi sur GitHub, le circuit `image.yml` relance ces tests, construit l'image,
+la démarre **avec `docker-compose.nas.yml`** (dossier de données appartenant à `1000:10`),
+vérifie l'interface et l'API, recrée le conteneur pour s'assurer que les données restent,
+et contrôle que le message d'aide s'affiche quand la ligne `user` est fausse.
 
-### NAS UGREEN (UGOS Pro), sans terminal
+## 4. NAS UGREEN (UGOS Pro), sans terminal
 
 GitHub fabrique l'image Docker et la publie sur `ghcr.io/jeremyomns/rollup`.
-Le NAS se contente de la télécharger : pas de SSH, pas de fichiers à copier.
+Le NAS la télécharge : pas de SSH, pas de code à copier.
 
-**Publier une version**
+### Publier une version
 
-1. Vérifier que la ligne `image:` de [`docker-compose.nas.yml`](docker-compose.nas.yml)
-   porte le numéro de la version à publier (par exemple `0.1.0`).
-2. Sur GitHub : **Releases** → **Draft a new release** → étiquette `v0.1.0`
+1. Le même numéro doit figurer dans `package.json` (`"version"`) et à la fin de la ligne
+   `image:` de [`docker-compose.nas.yml`](docker-compose.nas.yml).
+2. Sur GitHub : **Releases** → **Draft a new release** → étiquette `v0.2.0`
    (même numéro, précédé d'un `v`), cible `main` → **Publish release**.
 3. Onglet **Actions** : « Tester et publier l'image » passe au vert en quelques minutes.
-   Le circuit refuse de publier si le numéro de l'étiquette ne correspond pas à celui
-   de `docker-compose.nas.yml`.
+   La publication est refusée si les numéros ne concordent pas.
 4. **La première fois seulement** : profil GitHub → **Packages** → `rollup` →
    **Package settings** → **Change visibility** → **Public**. L'image contient le code de
-   l'appli, jamais tes données (elles restent dans ton navigateur).
+   l'appli, jamais tes données (elles sont dans le dossier `data` du NAS).
 
-**Installer sur le NAS**
+### Première installation
 
 1. **Centre d'applications** → installer **Docker** si ce n'est pas fait.
-2. **Docker** → **Projet** → **Créer**. Nom : `rollup`. Chemin de stockage : un dossier
-   `docker/rollup` (vide, il ne sert qu'à ranger le projet).
-3. Coller tout le contenu de [`docker-compose.nas.yml`](docker-compose.nas.yml), puis déployer.
-4. Ouvrir `http://IP-DU-NAS:8085` depuis un appareil du même réseau.
+2. Dans l'app **Fichiers**, dans le dossier partagé `docker`, créer `rollup` puis, dedans, `data`.
+   Le créer soi-même : si Docker le crée, il lui donne de mauvais droits.
+3. **Docker** → **Projet** → **Créer**. Nom : `rollup`. Chemin de stockage : `docker/rollup`.
+4. Coller tout le contenu de [`docker-compose.nas.yml`](docker-compose.nas.yml), puis déployer.
+5. Ouvrir le journal du conteneur `rollup` :
+   - `Rollup 0.2.0 est prête` : ouvrir `http://IP-DU-NAS:8085`.
+   - « Rollup ne peut pas démarrer » : le journal donne une ligne `user: "…"` à recopier
+     à la place de celle du projet, puis redéployer. C'est la même valeur que pour Boussole.
 
-Port déjà pris : remplacer `8085:80` par `8086:80` (seul le nombre de gauche change).
+Port déjà pris : remplacer `8085:3000` par `8086:3000` (seul le nombre de gauche change).
 
-**Mettre à jour**
+### Passer de la version 0.1.0 à la 0.2.0
 
-1. Publier la nouvelle version (ci-dessus), avec un nouveau numéro.
+La 0.1.0 gardait la bibliothèque dans chaque navigateur ; à partir de la 0.2.0 elle est sur le NAS.
+
+1. Créer le dossier `docker/rollup/data` dans l'app **Fichiers**.
+2. **Docker** → **Projet** → `rollup` → **⋯** → **Paramètres** → **Configuration Compose** :
+   remplacer **tout** le contenu par celui de `docker-compose.nas.yml` (il ajoute le dossier
+   de données et le port interne change : `8085:3000`). Redéployer.
+3. Ouvrir Rollup **à la même adresse qu'avant**, dans le navigateur où la collection a été
+   saisie : l'appli propose de **transférer** ses jeux sur le NAS. Accepter.
+   Les autres appareils voient ensuite la même bibliothèque.
+
+Si un autre navigateur contient encore des jeux d'avant, **Paramètres → Jeux restés dans ce
+navigateur → Ajouter au NAS** les fusionne (un jeu du même nom est mis à jour, pas dupliqué).
+
+### Mettre à jour
+
+1. Publier la nouvelle version (ci-dessus).
 2. **Docker** → **Projet** → `rollup` → **⋯** → **Paramètres** → **Configuration Compose** :
    changer le numéro à la fin de la ligne `image:`, puis **redéployer**.
    « Redémarrer » ne suffit pas : il relance l'ancienne image.
 
 Revenir en arrière : remettre l'ancien numéro et redéployer.
 
-**Attention à l'adresse.** La bibliothèque est enregistrée par le navigateur pour une
-adresse donnée. Si l'IP du NAS change, elle semble avoir disparu (elle est restée sous
-l'ancienne adresse). Réserver l'IP du NAS dans la box, et exporter régulièrement en JSON.
+### Sauvegardes et restauration
 
-### Docker seul
+Tout est dans `docker/rollup/data` :
+
+| Fichier / dossier | Contenu |
+|---|---|
+| `rollup.db` (+ `-wal`, `-shm`) | la base en service |
+| `backups/auto/` | une copie par jour (14 gardées) |
+| `backups/avant-remplacement/` | copie faite avant chaque import « remplacer » ou vidage (10 gardées) |
+| `backups/manuelle/` | bouton **Paramètres → Sauvegarder** (30 gardées) |
+
+Restaurer : arrêter le projet `rollup` (attendre l'arrêt), supprimer `rollup.db`,
+`rollup.db-wal` et `rollup.db-shm`, copier la sauvegarde choisie dans `data` en la renommant
+`rollup.db`, puis relancer le projet. Pour une copie hors du NAS, garder aussi un export JSON.
+
+### Accès hors de chez soi
+
+N'ouvre jamais ce port sur ta box. Passe par Tailscale, comme pour Boussole.
+
+## 5. Autres hébergements
 
 ```bash
+# Docker seul : la base va dans le volume « rollup-data »
 docker build -t rollup .
-docker run -d --name rollup --restart unless-stopped -p 8080:80 rollup
+docker run -d --name rollup --restart unless-stopped -p 8080:3000 -v rollup-data:/data rollup
+
+# Docker Compose (dossier data/ du projet)
+docker compose up -d --build
+ROLLUP_PORT=9000 docker compose up -d --build   # autre port
 ```
 
-### Docker Compose
+**Dokploy** : application de type **Compose**, ce dépôt, `docker-compose.yml` ; domaine sur le
+service `rollup`, **port 3000**, HTTPS activé.
 
-```bash
-docker compose up -d --build        # port 8080 par défaut
-ROLLUP_PORT=9000 docker compose up -d   # pour changer de port
-```
+Le conteneur écoute sur le port **3000**, répond sur **`/healthz`**, tourne avec un système de
+fichiers en lecture seule et n'écrit que dans `/data`.
 
-Le conteneur expose le port **80**, répond sur **`/healthz`** et tourne en
-système de fichiers **lecture seule** (rien à persister côté serveur : les données
-vivent dans le navigateur).
-
-### Dokploy
-
-1. Pousser le dossier sur un dépôt Git (ou le copier sur le serveur).
-2. Dokploy → **Create Application** → type **Compose** (ou **Dockerfile** si tu
-   préfères laisser Dokploy gérer le port).
-3. Source : le dépôt, branche `main`, chemin du compose : `docker-compose.yml`.
-4. **Domains** : ajouter le domaine, service `rollup`, port conteneur `80`, HTTPS activé.
-5. **Deploy**. Les redéploiements suivants se font par simple `git push` + *Deploy*.
-
-En type *Compose*, tu peux retirer la section `ports:` du fichier si tu laisses
-Traefik router directement vers le conteneur.
-
-## 5. Données
+## 6. Données
 
 Un jeu est stocké sous cette forme :
 
@@ -172,32 +197,36 @@ Un jeu est stocké sous cette forme :
 | `description` | texte | commentaire personnel |
 | `favorite` / `played` | booléen | utilisés par les filtres |
 
-**Sauvegarde.** Paramètres → *Exporter en JSON* (fidèle, images comprises) ou
+**API** (utilisée par l'interface) : `GET /api/info`, `GET /api/games`,
+`PUT /api/games/:id`, `DELETE /api/games/:id`, `PUT /api/games` (remplacement complet,
+précédé d'une sauvegarde), `GET /api/meta`, `PUT /api/meta/:clé`, `POST /api/backups`.
+
+**Entre appareils** : chaque modification est enregistrée immédiatement sur le NAS. Un appareil
+resté ouvert récupère les changements des autres quand on revient sur son onglet.
+
+**Pas de mot de passe** : toute personne sur ton réseau qui connaît l'adresse peut consulter et
+modifier la bibliothèque. C'est voulu pour cette version (usage à la maison).
+
+**Export / import.** Paramètres → *Exporter en JSON* (fidèle, images comprises) ou
 *Exporter en CSV* (lisible dans Excel / Numbers). À l'import, les intitulés de colonnes
 français ou anglais sont reconnus (`nom`, `joueurs min`, `durée`, `catégorie`…), le
 séparateur `,` `;` ou tabulation est détecté automatiquement, et tu choisis entre
 *ajouter* et *remplacer*.
 
-**Limite à connaître.** LocalStorage plafonne vers 5 Mo : les images importées sont
-redimensionnées (600 px, JPEG) mais restent coûteuses. Pour une grosse collection
-illustrée, préférer des URL d'images. La page Paramètres affiche l'espace consommé.
+## 7. Faire évoluer le projet
 
-## 6. Faire évoluer le projet
-
-- **Synchronisation Airtable / Supabase** : tout passe par `store.js`. Il suffit d'écrire
-  un adaptateur exposant `load()` et `save(games)` et de le passer à `createStore()`
-  dans `js/store.js` — aucune page n'est à modifier. Même principe pour IndexedDB si la
-  collection devient trop lourde pour LocalStorage.
 - **Nouveau champ** (éditeur, année, note…) : ajouter la valeur par défaut dans
-  `emptyGame()` et `normalizeGame()` (`model.js`), le champ dans `pages/form.js`,
-  son affichage dans `pages/detail.js` / `ui/cards.js`, et la colonne dans `FIELDS` (`io.js`).
+  `emptyGame()` et `normalizeGame()` (`model.js`, partagé avec le serveur), le champ dans
+  `pages/form.js`, son affichage dans `pages/detail.js` / `ui/cards.js`, et la colonne dans
+  `FIELDS` (`io.js`). Rien à changer côté base : chaque jeu y est rangé tel quel.
 - **Nouveau filtre** : ajouter la clé dans `emptyFilters()` et sa règle dans
   `matchesFilters()` (`model.js`), puis un groupe de puces dans `ui/filters.js`.
+- **Autre stockage** (Supabase, Airtable…) : écrire un adaptateur avec la même interface que
+  ceux de `js/store.js` (`load`, `put`, `remove`, `replaceAll`, `getMeta`, `setMeta`, `info`).
 - **Changer la palette** : les variables de couleur sont regroupées en haut de `css/styles.css`.
 - **Lancer de dé** : `DICE_SETTINGS` en haut de `js/ui/dice.js` — `duration` (2500 ms, durée
   du jet) et `pause` (260 ms de temps mort avant l'annonce du jeu). La trajectoire, les rebonds
-  et le freinage sont dans les images clés `dice-throw` / `dice-spin` de `css/styles.css` ;
-  `--from` règle la distance d'où partent les dés. Pour revenir à un seul dé, supprimer
-  l'appel `diceSlot('b')` dans `diceMarkup()`.
+  et le freinage sont dans les images clés `dice-throw` / `dice-spin` de `css/styles.css`.
+  Pour revenir à un seul dé, supprimer l'appel `diceSlot('b')` dans `diceMarkup()`.
 
 Licence : usage personnel.

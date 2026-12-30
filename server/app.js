@@ -1,0 +1,240 @@
+/* =============================================================
+   server/app.js — Gestionnaire HTTP : API de la bibliothèque
+   et fichiers de l'interface. Aucune dépendance externe.
+   ============================================================= */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { validateGame } from '../js/model.js';
+
+/** Taille maximale d'une requête (les couvertures importées sont en data URL). */
+export const BODY_LIMIT = 16 * 1024 * 1024;
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+};
+
+/** Seuls ces fichiers et dossiers sont servis : jamais server/, data/, package.json… */
+const PUBLIC_FILES = new Set(['/index.html', '/manifest.webmanifest']);
+const PUBLIC_DIRS = ['/css/', '/js/', '/assets/'];
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'SAMEORIGIN',
+  'Referrer-Policy': 'no-referrer',
+};
+
+class HttpError extends Error {
+  constructor(status, message, extra = {}) {
+    super(message);
+    this.status = status;
+    this.extra = extra;
+  }
+}
+
+function sendJSON(res, status, payload) {
+  const body = payload === undefined ? '' : JSON.stringify(payload);
+  res.writeHead(status, {
+    ...SECURITY_HEADERS,
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Content-Length': Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+function readJSON(req) {
+  return new Promise((resolve, reject) => {
+    const declared = Number(req.headers['content-length'] || 0);
+    if (declared > BODY_LIMIT) {
+      reject(new HttpError(413, 'Requête trop volumineuse (16 Mo maximum). Utilise des URLs plutôt que des images importées.'));
+      req.resume();
+      return;
+    }
+    const chunks = [];
+    let size = 0;
+    let failed = false;
+    req.on('data', (chunk) => {
+      if (failed) return;
+      size += chunk.length;
+      if (size > BODY_LIMIT) {
+        failed = true;
+        reject(new HttpError(413, 'Requête trop volumineuse (16 Mo maximum).'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (failed) return;
+      const text = Buffer.concat(chunks).toString('utf8');
+      if (!text.trim()) { resolve(undefined); return; }
+      try { resolve(JSON.parse(text)); }
+      catch { reject(new HttpError(400, 'Contenu JSON invalide.')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+/* ---------- Fichiers de l'interface ---------- */
+function serveStatic(req, res, staticDir, pathname) {
+  let rel = pathname === '/' ? '/index.html' : pathname;
+  try { rel = decodeURIComponent(rel); } catch { return false; }
+  // Après décodage, « %2e%2e/ » devient « ../ » : on normalise AVANT de vérifier la liste blanche.
+  rel = path.posix.normalize(rel);
+
+  const allowed = PUBLIC_FILES.has(rel) || PUBLIC_DIRS.some((d) => rel.startsWith(d));
+  if (!allowed || rel.includes('\0')) return false;
+
+  const root = path.resolve(staticDir);
+  const file = path.resolve(root, `.${rel}`);
+  if (!file.startsWith(root + path.sep)) return false; // pas de « ../ »
+
+  let stat;
+  try { stat = fs.statSync(file); } catch { return false; }
+  if (!stat.isFile()) return false;
+
+  const ext = path.extname(file).toLowerCase();
+  const isAsset = ['.svg', '.png', '.jpg', '.jpeg', '.webp', '.ico'].includes(ext);
+  const etag = `W/"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
+  const headers = {
+    ...SECURITY_HEADERS,
+    'Content-Type': MIME[ext] ?? 'application/octet-stream',
+    // Interface : toujours revalidée, une mise à jour se voit immédiatement.
+    'Cache-Control': isAsset ? 'public, max-age=2592000' : 'no-cache',
+    ETag: etag,
+  };
+
+  if (req.headers['if-none-match'] === etag) {
+    res.writeHead(304, headers);
+    res.end();
+    return true;
+  }
+  res.writeHead(200, { ...headers, 'Content-Length': stat.size });
+  if (req.method === 'HEAD') { res.end(); return true; }
+  fs.createReadStream(file).pipe(res);
+  return true;
+}
+
+/* ---------- API ---------- */
+async function handleApi(req, res, ctx, pathname) {
+  const { db, version } = ctx;
+  const parts = pathname.replace(/^\/api\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+  const [resource, id] = parts;
+  const method = req.method;
+
+  if (resource === 'info' && parts.length === 1 && method === 'GET') {
+    return sendJSON(res, 200, {
+      app: 'rollup',
+      version,
+      storage: 'sqlite',
+      games: db.count(),
+      bytes: db.sizeBytes(),
+      lastBackup: db.lastBackup()?.toISOString() ?? null,
+    });
+  }
+
+  if (resource === 'games' && parts.length === 1) {
+    if (method === 'GET') return sendJSON(res, 200, db.listGames());
+    if (method === 'PUT') {
+      const body = await readJSON(req);
+      const list = Array.isArray(body) ? body : body?.games;
+      if (!Array.isArray(list)) throw new HttpError(400, 'Liste de jeux attendue : { "games": [...] }.');
+      // Opération destructrice : copie de sécurité juste avant.
+      if (db.count() > 0) db.backup('avant-remplacement');
+      const count = db.replaceAll(list);
+      return sendJSON(res, 200, { count });
+    }
+    throw new HttpError(405, 'Méthode non autorisée.');
+  }
+
+  if (resource === 'games' && parts.length === 2) {
+    if (method === 'GET') {
+      const game = db.getGame(id);
+      if (!game) throw new HttpError(404, 'Jeu introuvable.');
+      return sendJSON(res, 200, game);
+    }
+    if (method === 'PUT') {
+      const body = await readJSON(req);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Jeu attendu.');
+      const errors = validateGame(body);
+      if (Object.keys(errors).length) throw new HttpError(400, Object.values(errors)[0], { fields: errors });
+      return sendJSON(res, 200, db.putGame(id, body));
+    }
+    if (method === 'DELETE') {
+      if (!db.deleteGame(id)) throw new HttpError(404, 'Jeu introuvable.');
+      res.writeHead(204, SECURITY_HEADERS);
+      return res.end();
+    }
+    throw new HttpError(405, 'Méthode non autorisée.');
+  }
+
+  if (resource === 'meta') {
+    if (parts.length === 1 && method === 'GET') return sendJSON(res, 200, db.getMeta());
+    if (parts.length === 2 && method === 'PUT') {
+      if (!/^[a-z][a-z0-9_-]{0,40}$/i.test(id)) throw new HttpError(400, 'Clé invalide.');
+      const body = await readJSON(req);
+      db.setMeta(id, body?.value ?? null);
+      return sendJSON(res, 200, { key: id, value: body?.value ?? null });
+    }
+    throw new HttpError(405, 'Méthode non autorisée.');
+  }
+
+  if (resource === 'backups' && parts.length === 1 && method === 'POST') {
+    const file = db.backup('manuelle');
+    return sendJSON(res, 201, { file: path.basename(file), at: new Date().toISOString() });
+  }
+
+  throw new HttpError(404, 'Adresse inconnue.');
+}
+
+/**
+ * @param {{ db: ReturnType<import('./db.js').openDatabase>, staticDir: string, version: string, log?: Function }} ctx
+ */
+export function createApp(ctx) {
+  const log = ctx.log ?? console.error;
+
+  return async function handler(req, res) {
+    let pathname;
+    try {
+      pathname = new URL(req.url, 'http://localhost').pathname;
+    } catch {
+      return sendJSON(res, 400, { error: 'Adresse invalide.' });
+    }
+
+    try {
+      if (pathname === '/healthz') {
+        ctx.db.count(); // vérifie aussi que la base répond
+        res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end('ok\n');
+      }
+
+      if (pathname === '/api' || pathname.startsWith('/api/')) {
+        return await handleApi(req, res, ctx, pathname);
+      }
+
+      if ((req.method === 'GET' || req.method === 'HEAD') && serveStatic(req, res, ctx.staticDir, pathname)) return;
+
+      res.writeHead(404, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end('Page introuvable.\n');
+    } catch (err) {
+      if (err instanceof HttpError) {
+        if (!res.headersSent) sendJSON(res, err.status, { error: err.message, ...err.extra });
+        if (err.status === 413) req.destroy?.();
+        return;
+      }
+      log('[rollup] erreur :', err);
+      if (!res.headersSent) sendJSON(res, 500, { error: 'Erreur interne du serveur. Consulte le journal du conteneur.' });
+    }
+  };
+}

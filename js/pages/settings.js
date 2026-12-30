@@ -2,7 +2,7 @@
    pages/settings.js — Paramètres : sauvegarde, import, données de démo
    ============================================================= */
 
-import { store, StorageFullError } from '../store.js';
+import { store, StorageFullError, legacyLocalGames, markLegacyHandled } from '../store.js';
 import { SEED_GAMES } from '../seed.js';
 import { uiState, resetFilters } from '../state.js';
 import { qs, esc, icons, toast, confirmDialog } from '../ui/dom.js';
@@ -10,16 +10,81 @@ import { toJSON, toCSV, downloadText, timestampedName, parseImport, readTextFile
 import { navigate } from '../router.js';
 
 export function renderSettings(root) {
-  function usageMarkup() {
-    const { bytes, limit, ratio } = store.usage();
-    const kb = (bytes / 1024).toFixed(0);
-    const pct = Math.round(ratio * 100);
-    const cls = ratio > 0.9 ? 'meter__fill--full' : ratio > 0.7 ? 'meter__fill--warn' : '';
+  const kb = (bytes) => `${Math.max(1, Math.round(bytes / 1024)).toLocaleString('fr-FR')} Ko`;
+  const dateTime = (iso) => new Date(iso).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' });
+
+  /** Panneau « Stockage », rempli dès que le serveur (ou le navigateur) a répondu. */
+  async function fillStorage() {
+    const host = qs('[data-role="storage"]', root);
+    if (!host) return;
+    try {
+      const info = await store.info();
+      if (store.isShared) {
+        host.innerHTML = `
+          <p style="margin:0 0 .6rem"><b>Bibliothèque sur le NAS</b>, commune à tous les appareils qui ouvrent cette adresse.</p>
+          <p class="field__hint" style="margin:0 0 1rem">
+            ${info.games} jeu${info.games > 1 ? 'x' : ''} · base de ${kb(info.bytes)} ·
+            ${info.lastBackup ? `dernière sauvegarde le ${esc(dateTime(info.lastBackup))}` : 'aucune sauvegarde pour l’instant'}.<br>
+            Une sauvegarde est faite automatiquement chaque jour, et juste avant chaque import ou vidage,
+            dans le dossier <code>docker/rollup/data/backups</code> du NAS.
+          </p>
+          <div class="settings-row">
+            <div class="settings-row__text">
+              <b>Sauvegarder maintenant</b>
+              <span>Copie immédiate de la base dans <code>backups/manuelle</code>, par exemple avant un gros changement.</span>
+            </div>
+            <button type="button" class="btn btn--ghost" data-action="backup">${icons.download} Sauvegarder</button>
+          </div>`;
+        qs('[data-action="backup"]', host).addEventListener('click', async (e) => {
+          e.currentTarget.disabled = true;
+          try {
+            const { file } = await store.backup();
+            toast(`Sauvegarde créée : ${file}`, 'success', 5000);
+            fillStorage();
+          } catch (err) {
+            toast(err.message, 'error', 6000);
+            e.currentTarget.disabled = false;
+          }
+        });
+      } else {
+        const ratio = Math.min(info.bytes / info.limit, 1);
+        const pct = Math.round(ratio * 100);
+        const cls = ratio > 0.9 ? 'meter__fill--full' : ratio > 0.7 ? 'meter__fill--warn' : '';
+        host.innerHTML = `
+          <p style="margin:0 0 .6rem"><b>Mode local</b> : la bibliothèque est enregistrée dans ce navigateur, sur cet appareil uniquement.</p>
+          <p class="field__hint" style="margin-bottom:.4rem">${kb(info.bytes)} utilisés sur ~${Math.round(info.limit / 1024 / 1024)} Mo disponibles (${pct} %)</p>
+          <div class="meter" style="margin-bottom:1rem"><div class="meter__fill ${cls}" style="width:${Math.max(pct, 2)}%"></div></div>
+          <p class="field__hint" style="margin-bottom:1rem">
+            Pense à exporter régulièrement en JSON. Installée sur le NAS, l'appli passe automatiquement en bibliothèque partagée.
+          </p>`;
+      }
+      const version = qs('[data-role="version"]', root);
+      if (version) version.textContent = info.version ? `Rollup ${info.version}` : 'Rollup (version locale)';
+    } catch (err) {
+      host.innerHTML = `<p class="field__error">${esc(err.message)}</p>`;
+    }
+  }
+
+  /** Jeux restés dans ce navigateur depuis l'époque du mode local. */
+  function legacyMarkup() {
+    if (!store.isShared) return '';
+    const legacy = legacyLocalGames();
+    if (!legacy.length) return '';
     return `
-      <p class="field__hint" style="margin-bottom:.4rem">
-        ${kb} Ko utilisés sur ~${Math.round(limit / 1024 / 1024)} Mo disponibles (${pct} %)
-      </p>
-      <div class="meter"><div class="meter__fill ${cls}" style="width:${Math.max(pct, 2)}%"></div></div>`;
+      <section class="panel" data-role="legacy">
+        <div class="panel__head"><h2 class="panel__title">Jeux restés dans ce navigateur</h2></div>
+        <div class="settings-row">
+          <div class="settings-row__text">
+            <b>${legacy.length} jeu${legacy.length > 1 ? 'x' : ''} d'avant le passage au NAS</b>
+            <span>Les ajouter à la bibliothèque du NAS (un jeu déjà présent sous le même nom est mis à jour, pas dupliqué),
+              ou effacer cette ancienne copie de ce navigateur.</span>
+          </div>
+          <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+            <button type="button" class="btn btn--primary" data-action="legacy-merge">Ajouter au NAS</button>
+            <button type="button" class="btn btn--ghost" data-action="legacy-forget">Effacer de ce navigateur</button>
+          </div>
+        </div>
+      </section>`;
   }
 
   function render() {
@@ -75,23 +140,27 @@ export function renderSettings(root) {
         </div>
       </section>
 
+      ${legacyMarkup()}
+
       <section class="panel">
-        <div class="panel__head"><h2 class="panel__title">Stockage</h2></div>
-        <div style="margin-bottom:1rem">${usageMarkup()}</div>
-        <p class="field__hint" style="margin-bottom:1rem">
-          Les données sont enregistrées dans ce navigateur (${esc(store.adapterName)}), sur cet appareil uniquement.
-          Pense à exporter régulièrement en JSON. Astuce : des URLs d'images consomment beaucoup moins d'espace que des fichiers importés.
-        </p>
+        <div class="panel__head">
+          <h2 class="panel__title">Stockage</h2>
+          <span class="field__hint" data-role="version"></span>
+        </div>
+        <div data-role="storage"><p class="field__hint">Lecture de l'état du stockage…</p></div>
         <div class="settings-row">
           <div class="settings-row__text">
             <b>Vider la bibliothèque</b>
-            <span>Supprime tous les jeux enregistrés dans ce navigateur. Irréversible.</span>
+            <span>${store.isShared
+              ? 'Supprime tous les jeux du NAS, pour tous tes appareils. Une sauvegarde est faite juste avant.'
+              : 'Supprime tous les jeux enregistrés dans ce navigateur. Irréversible.'}</span>
           </div>
           <button type="button" class="btn btn--danger" data-action="wipe">${icons.trash} Tout supprimer</button>
         </div>
       </section>
     `;
     bind();
+    fillStorage();
   }
 
   function bind() {
@@ -144,22 +213,58 @@ export function renderSettings(root) {
     });
 
     qs('[data-action="seed"]', root).addEventListener('click', async () => {
-      const { added, updated } = await store.merge(SEED_GAMES);
-      store.setMeta('seeded', true);
-      toast(`Démo installée : ${added} jeu${added > 1 ? 'x' : ''} ajouté${added > 1 ? 's' : ''}${updated ? `, ${updated} mis à jour` : ''}.`, 'success');
+      try {
+        const { added, updated } = await store.merge(SEED_GAMES);
+        await store.setMeta('seeded', true);
+        toast(`Démo installée : ${added} jeu${added > 1 ? 'x' : ''} ajouté${added > 1 ? 's' : ''}${updated ? `, ${updated} mis à jour` : ''}.`, 'success');
+        render();
+      } catch (err) {
+        toast(err.message, 'error', 6000);
+      }
+    });
+
+    qs('[data-action="legacy-merge"]', root)?.addEventListener('click', async () => {
+      try {
+        const { added, updated } = await store.merge(legacyLocalGames());
+        markLegacyHandled();
+        toast(`${added} ajouté${added > 1 ? 's' : ''} au NAS, ${updated} mis à jour.`, 'success');
+        render();
+      } catch (err) {
+        toast(err.message, 'error', 6000);
+      }
+    });
+
+    qs('[data-action="legacy-forget"]', root)?.addEventListener('click', async () => {
+      const ok = await confirmDialog({
+        title: 'Effacer l’ancienne copie ?',
+        message: 'Les jeux enregistrés dans ce navigateur avant le passage au NAS seront effacés de cet appareil. La bibliothèque du NAS n’est pas touchée.',
+        confirmLabel: 'Effacer',
+        danger: true,
+      });
+      if (!ok) return;
+      try { localStorage.removeItem('rollup.games.v1'); } catch { /* sans importance */ }
+      markLegacyHandled();
+      toast('Ancienne copie effacée de ce navigateur.', 'success');
       render();
     });
 
     qs('[data-action="wipe"]', root).addEventListener('click', async () => {
       const ok = await confirmDialog({
         title: 'Vider la bibliothèque ?',
-        message: `Les ${store.count()} jeux enregistrés seront définitivement supprimés de ce navigateur. Exporte une sauvegarde avant si besoin.`,
+        message: store.isShared
+          ? `Les ${store.count()} jeux seront supprimés du NAS, pour tous tes appareils. Une sauvegarde est faite juste avant dans docker/rollup/data/backups.`
+          : `Les ${store.count()} jeux enregistrés seront définitivement supprimés de ce navigateur. Exporte une sauvegarde avant si besoin.`,
         confirmLabel: 'Tout supprimer',
         danger: true,
       });
       if (!ok) return;
-      await store.replaceAll([]);
-      store.setMeta('seeded', true); // on ne réinstalle pas la démo automatiquement
+      try {
+        await store.replaceAll([]);
+        await store.setMeta('seeded', true); // on ne réinstalle pas la démo automatiquement
+      } catch (err) {
+        toast(err.message, 'error', 6000);
+        return;
+      }
       resetFilters();
       uiState.lastDrawId = null;
       toast('Bibliothèque vidée.', 'success');

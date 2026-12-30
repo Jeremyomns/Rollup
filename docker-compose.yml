@@ -1,28 +1,28 @@
 # =============================================================
-# Rollup — déploiement Docker
-#   Local      : docker compose up -d --build   → http://localhost:8080
-#   Dokploy    : type « Compose », ce fichier tel quel.
-#                Le domaine est branché sur le service `rollup`, port 80.
+# Rollup — compile l'image depuis le code (Mac, Dokploy…)
+#   Local   : docker compose up -d --build   → http://localhost:8080
+#   Dokploy : type « Compose », ce fichier tel quel ; domaine sur le
+#             service `rollup`, port 3000.
+# Sur le NAS UGREEN, utilise plutôt docker-compose.nas.yml.
 # =============================================================
 services:
   rollup:
     build:
       context: .
-    image: rollup:latest
+    image: rollup:local
     container_name: rollup
     restart: unless-stopped
     ports:
-      - "${ROLLUP_PORT:-8080}:80"
-    healthcheck:
-      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/healthz"]
-      interval: 30s
-      timeout: 3s
-      retries: 3
-      start_period: 5s
-    # Durcissement : l'application est strictement en lecture seule.
+      - "${ROLLUP_PORT:-8080}:3000"
+    volumes:
+      # Base SQLite et sauvegardes, dans le dossier « data » du projet.
+      - ./data:/data
+    environment:
+      TZ: Europe/Paris
     read_only: true
     tmpfs:
-      - /var/cache/nginx
-      - /var/run
+      - /tmp
     security_opt:
       - no-new-privileges:true
+    cap_drop:
+      - ALL

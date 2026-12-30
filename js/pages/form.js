@@ -222,7 +222,7 @@ export function renderForm(root, params = {}) {
       }
     } catch (err) {
       if (err instanceof StorageFullError) toast(err.message, 'error', 6000);
-      else { console.error(err); toast('Enregistrement impossible.', 'error'); }
+      else { console.error(err); toast(err.message || 'Enregistrement impossible.', 'error', 6000); }
     }
   });
 }
