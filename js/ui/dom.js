@@ -298,10 +298,10 @@ export function confirmDialog({
 }
 
 /* ---------- État vide ---------- */
-export function emptyState({ title, text, actions = '' }) {
+export function emptyState({ title, text, actions = '', icon = icons.empty }) {
   return `
     <div class="empty">
-      ${icons.empty}
+      ${icon}
       <h3>${esc(title)}</h3>
       <p>${esc(text)}</p>
       ${actions ? `<div class="empty__actions">${actions}</div>` : ''}

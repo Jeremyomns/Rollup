@@ -616,7 +616,8 @@ button.chip__label { font: inherit; font-size: .85rem; font-weight: 600; }
   text-align: center; padding: clamp(1.8rem, 5vw, 3rem) 1.2rem;
   border: 1.5px dashed var(--border); border-radius: var(--radius-lg); background: var(--surface);
 }
-.empty svg { width: 46px; height: 46px; fill: var(--text-faint); margin-bottom: .6rem; }
+/* Seule la grande icône de l'état vide : pas celles des boutons (« + » de « Noter une partie »). */
+.empty > svg { width: 46px; height: 46px; fill: var(--text-faint); margin-bottom: .6rem; }
 .empty h3 { margin-bottom: .3rem; }
 .empty p { color: var(--text-soft); max-width: 46ch; margin-inline: auto; }
 .empty__actions { display: flex; flex-wrap: wrap; gap: .6rem; justify-content: center; margin-top: 1.2rem; }
@@ -746,7 +747,7 @@ button.chip__label { font: inherit; font-size: .85rem; font-weight: 600; }
 .icon-btn svg { width: 16px; height: 16px; fill: currentColor; }
 
 /* Liste de parties */
-.plays { list-style: none; margin: 0 0 .9rem; padding: 0; display: grid; gap: .1rem; }
+.plays { list-style: none; margin: 0 0 .9rem; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: .1rem; }
 .play {
   display: flex; align-items: center; gap: .7rem;
   padding: .55rem .35rem; border-radius: var(--radius-sm);
@@ -772,6 +773,7 @@ a.play__game:hover { color: var(--primary-text); }
 .play__score { font-size: .74rem; font-weight: 700; color: var(--text-faint); }
 .play__muted { color: var(--text-faint); font-style: italic; }
 .play__actions { display: flex; gap: .1rem; }
+.ranking__note { margin: .65rem 0 0; font-size: .78rem; color: var(--text-faint); }
 .badge--win  { background: var(--cat-cooperation-bg); color: var(--cat-cooperation-fg); }
 .badge--loss { background: var(--danger-soft); color: var(--danger); }
 
@@ -895,7 +897,8 @@ html[data-scheme="dark"] img.cover__img { filter: brightness(.95); }
 
 /* ---------- 11. Responsive ---------- */
 @media (max-width: 1020px) {
-  .home, .plays-page { grid-template-columns: 1fr; }
+  /* minmax(0, 1fr) : une colonne ne s'élargit jamais au-delà de l'écran à cause d'un nom long */
+  .home, .plays-page { grid-template-columns: minmax(0, 1fr); }
   .home__side, .plays-page__side { position: static; }
   .home__side { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 0 1.25rem; }
 }

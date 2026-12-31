@@ -92,8 +92,12 @@ export function rankingMarkup({ plays, players, period = 'all', limit = Infinity
       : `Aucune partie notée ${label === 'ce mois' ? 'ce mois-ci' : label === 'cette année' ? 'cette année' : ''}.`}</p>`;
   }
 
+  const shown = ranking.slice(0, limit);
+  // Même nombre de victoires mais rangs différents : c'est le pourcentage qui a départagé.
+  const tieBroken = shown.some((r, i) => i > 0 && r.wins === shown[i - 1].wins && r.rank !== shown[i - 1].rank);
+
   return `<ol class="ranking">
-    ${ranking.slice(0, limit).map((r) => {
+    ${shown.map((r) => {
       const medal = r.rank <= 3 ? ` ranking__rank--${r.rank}` : '';
       return `
         <li class="ranking__row">
@@ -105,5 +109,6 @@ export function rankingMarkup({ plays, players, period = 'all', limit = Infinity
           <span class="ranking__wins" title="Victoires">${icons.trophy}${r.wins}</span>
         </li>`;
     }).join('')}
-  </ol>`;
+  </ol>
+  ${tieBroken ? '<p class="ranking__note">À victoires égales, le meilleur pourcentage de victoires passe devant.</p>' : ''}`;
 }
