@@ -1,6 +1,6 @@
 {
   "name": "rollup",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Catalogue personnel de jeux de société : filtres et tirage au sort",
   "private": true,
   "type": "module",

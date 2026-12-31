@@ -57,6 +57,7 @@ export function renderPlays(root) {
 
     if (!plays.length) {
       historyHost.innerHTML = emptyState({
+        icon: icons.trophy,
         title: 'Pas encore de partie',
         text: 'Après une partie, appuie sur « On y a joué » depuis le tirage ou la fiche du jeu. Elle apparaîtra ici, et le classement se remplira.',
         actions: `<button type="button" class="btn btn--primary" data-action="log-play">${icons.plus} Noter une partie</button>`,
