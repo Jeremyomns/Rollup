@@ -195,8 +195,13 @@ await test('depuis le tirage : « On y a joué », ajout de 2 joueurs, gagnant, 
   assert.ok(await devA.page.$('[data-action="played-it"]'), 'la carte du tirage reste affichée');
   assert.match(await text(devA.page, '[data-role="recent"]'), /Fabio/);
   assert.match(await text(devA.page, '[data-role="ranking"] .ranking__row'), /Fabio/);
-  const game = (await api('games')).find((g) => g.id === plays[0].gameId);
-  assert.equal(game.played, true, 'le jeu passe en « déjà joué »');
+  // Depuis la 0.5.0, « déjà joué » se déduit de la partie notée (la case « avant Rollup » n'est pas touchée).
+  const played = await devA.page.evaluate(async (id) => {
+    const { store } = await import('/js/store.js');
+    return store.isPlayed(store.getById(id));
+  }, plays[0].gameId);
+  assert.equal(played, true, 'le jeu passe en « déjà joué »');
+  await devA.page.waitForFunction(() => !/Jamais joué/.test(document.querySelector('.draw-result')?.textContent || ''));
 });
 
 await test('partie suivante : les joueurs de la dernière partie sont pré-cochés', async () => {
