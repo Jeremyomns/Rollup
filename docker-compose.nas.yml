@@ -6,7 +6,7 @@ services:
   rollup:
     # Version de l'appli. Pour mettre à jour ou revenir en arrière,
     # change le numéro puis redéploie le projet.
-    image: ghcr.io/jeremyomns/rollup:0.5.0
+    image: ghcr.io/jeremyomns/rollup:0.6.0
     container_name: rollup
     restart: unless-stopped
 
@@ -24,6 +24,9 @@ services:
 
     environment:
       TZ: Europe/Paris
+      # Scan des boîtes par l'IA (facultatif) : retire le « # » et colle ta clé
+      # d'API Anthropic entre les guillemets, puis redéploie. Elle reste sur le NAS.
+      # ANTHROPIC_API_KEY: "sk-ant-..."
 
     healthcheck:
       test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3000/healthz"]

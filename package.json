@@ -1,6 +1,6 @@
 {
   "name": "rollup",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Catalogue personnel de jeux de société : filtres et tirage au sort",
   "private": true,
   "type": "module",
@@ -10,7 +10,7 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server/index.js",
     "dev": "DATA_DIR=./data PORT=3000 node --disable-warning=ExperimentalWarning server/index.js",
-    "test": "node tests/logic.test.mjs && node --disable-warning=ExperimentalWarning --test tests/history.test.mjs tests/server.test.mjs tests/collection.test.mjs tests/jeu.test.mjs",
+    "test": "node tests/logic.test.mjs && node --disable-warning=ExperimentalWarning --test tests/history.test.mjs tests/server.test.mjs tests/collection.test.mjs tests/jeu.test.mjs tests/scan.test.mjs",
     "test:e2e": "node tests/e2e/scenarios.mjs"
   },
   "devDependencies": {
