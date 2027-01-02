@@ -139,6 +139,9 @@ export function createApiAdapter(base = 'api/') {
     setMeta: (key, value) => call(`meta/${encodeURIComponent(key)}`, { method: 'PUT', body: { value } }),
     info: () => call('info'),
     backup: () => call('backups', { method: 'POST' }),
+    /** Scan de la boîte : la photo part au NAS, qui interroge l'IA avec sa propre clé. */
+    scan: (image) => call('scan', { method: 'POST', body: { image } }),
+    scanCheck: () => call('scan/check', { method: 'POST', body: {} }),
     /** Révision actuelle du serveur : quelques octets, à comparer avant de tout relire. */
     revision: async () => (await call('revision')).revision,
     get knownRevision() { return known; },
@@ -220,6 +223,9 @@ export function createStore(initialAdapter = null) {
     if (adapter.shared) await loadAll();
     else local();
   }
+
+  /** Disponibilité du scan par l'IA (lue dans /api/info). */
+  let scanInfo = null;
 
   /** Date de la dernière partie de chaque jeu, recalculée seulement si l'historique a changé. */
   let lastCache = { plays: null, map: new Map() };
@@ -516,6 +522,26 @@ export function createStore(initialAdapter = null) {
 
     /** État du stockage pour la page Paramètres. */
     info() { return adapter.info(); },
+
+    /* ----- Scan de la boîte par l'IA (0.6.0) ----- */
+    /**
+     * Le scan est-il disponible ? Seulement sur le NAS, et si la clé y est configurée.
+     * Réponse gardée une minute : le formulaire ne redemande pas à chaque ouverture.
+     */
+    async scanStatus({ refresh = false } = {}) {
+      if (!adapter.scan) return { enabled: false, model: null, local: true };
+      if (!refresh && scanInfo && Date.now() - scanInfo.at < 60_000) return scanInfo.value;
+      try {
+        const value = (await adapter.info()).scan ?? { enabled: false, model: null };
+        scanInfo = { at: Date.now(), value };
+        return value;
+      } catch {
+        return { enabled: false, model: null };
+      }
+    },
+    /** Photo (data URL) → { found, reason, candidates[] } */
+    scanBox(image) { return adapter.scan(image); },
+    checkScan() { return adapter.scanCheck(); },
 
     /** Sauvegarde immédiate (NAS uniquement). */
     async backup() {

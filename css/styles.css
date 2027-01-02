@@ -683,6 +683,47 @@ button.chip__label { font: inherit; font-size: .85rem; font-weight: 600; }
 .settings-row__text b { display: block; font-size: .96rem; }
 .settings-row__text span { font-size: .85rem; color: var(--text-soft); }
 
+/* ---------- 10 quater. Scan de la boîte par l'IA (0.6.0) ---------- */
+.scan {
+  margin: 0 0 1.3rem; padding: .9rem 1rem;
+  border: 1px dashed var(--border-strong); border-radius: var(--radius);
+  background: var(--primary-soft);
+}
+.scan__row { display: flex; align-items: center; justify-content: space-between; gap: .8rem 1rem; flex-wrap: wrap; }
+.scan__text { display: grid; gap: .2rem; flex: 1 1 260px; }
+.scan__text b { display: inline-flex; align-items: center; gap: .35rem; color: var(--text); }
+.scan__text b svg { width: 18px; height: 18px; fill: var(--primary-text); }
+.scan__text span { font-size: .88rem; color: var(--note-text); }
+.scan__btn { cursor: pointer; }
+.scan__btn svg { width: 18px; height: 18px; }
+.scan.is-busy .scan__btn { opacity: .55; pointer-events: none; }
+.scan__status:empty { display: none; }
+.scan__status { margin-top: .8rem; }
+.scan__note {
+  display: flex; align-items: flex-start; gap: .45rem; margin: 0;
+  font-size: .88rem; color: var(--text-soft);
+}
+.scan__note + .scan__note { margin-top: .45rem; }
+.scan__note svg { flex: none; width: 17px; height: 17px; margin-top: .1rem; fill: var(--primary-text); }
+.scan__note--ok { color: var(--text); }
+.scan__note--warn { color: var(--note-text); }
+.scan__note--error { color: var(--danger); font-weight: 600; }
+.scan__choices .chips { margin-top: .55rem; }
+.spinner {
+  flex: none; width: 16px; height: 16px; margin-top: .1rem; border-radius: 50%;
+  border: 2px solid var(--border-strong); border-top-color: var(--primary);
+  animation: spin .8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+/* Champ rempli par l'IA, pas encore retouché */
+input.is-ai, select.is-ai, textarea.is-ai { background: var(--primary-soft); border-color: var(--primary); }
+pre.code-line {
+  margin: .5rem 0 0; padding: .55rem .75rem; overflow-x: auto;
+  border-radius: var(--radius-sm); background: var(--surface-2);
+  font-size: .82rem; color: var(--text);
+}
+
 /* ---------- 10 ter. Collection (0.4.0) : démo, BoardGameGeek ---------- */
 .btn--sm { padding: .42rem .85rem; font-size: .85rem; }
 .btn--sm svg { width: 16px; height: 16px; }

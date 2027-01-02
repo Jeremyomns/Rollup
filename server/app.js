@@ -10,6 +10,7 @@ import { validateGame } from '../js/model.js';
 import { validatePlayer, validatePlay } from '../js/history.js';
 import { COLLECTIONS } from './db.js';
 import { COVER_MIME } from './covers.js';
+import { ScanError } from './scan.js';
 
 /** Taille maximale d'une requête (une couverture importée arrive en data URL, avant d'être rangée en fichier). */
 export const BODY_LIMIT = 16 * 1024 * 1024;
@@ -217,6 +218,29 @@ async function handleApi(req, res, ctx, pathname) {
   // qui écrit sait ainsi qu'il n'a rien à relire, si personne d'autre n'a écrit entre-temps.
   if (method !== 'GET' && method !== 'HEAD') res.revisionOf = () => db.revision();
 
+  /* Scan de la boîte par l'IA : la photo passe par le NAS, la clé y reste. */
+  if (resource === 'scan') {
+    const scanner = ctx.scanner;
+    if (!scanner?.enabled) {
+      throw new HttpError(503, 'Scan désactivé : ajoute ANTHROPIC_API_KEY dans la configuration du NAS.');
+    }
+    try {
+      if (parts.length === 1 && method === 'POST') {
+        const body = await readJSON(req);
+        const result = await scanner.scan(body?.image);
+        (ctx.log ?? console.log)(`[rollup] scan : ${result.found ? `« ${result.candidates[0].name} »` : 'aucun jeu reconnu'} (${result.ms} ms)`);
+        return sendJSON(res, 200, result);
+      }
+      if (parts.length === 2 && id === 'check' && method === 'POST') {
+        return sendJSON(res, 200, await scanner.check());
+      }
+    } catch (err) {
+      if (err instanceof ScanError) throw new HttpError(err.status, err.message);
+      throw err;
+    }
+    throw new HttpError(405, 'Méthode non autorisée.');
+  }
+
   if (resource === 'revision' && parts.length === 1 && method === 'GET') {
     return sendJSON(res, 200, { revision: db.revision() });
   }
@@ -232,6 +256,8 @@ async function handleApi(req, res, ctx, pathname) {
       plays: db.count('plays'),
       bytes: db.sizeBytes(),
       lastBackup: db.lastBackup()?.toISOString() ?? null,
+      // Scan des boîtes : actif seulement si la clé est configurée (jamais renvoyée).
+      scan: { enabled: Boolean(ctx.scanner?.enabled), model: ctx.scanner?.enabled ? ctx.scanner.model : null },
     });
   }
 

@@ -10,6 +10,7 @@ et laisser le hasard trancher avec le bouton **« Trouve-moi un jeu »**.
 - **Historique des parties** et **classement entre amis** : « On y a joué » en quelques touches
 - Accueil en dashboard : le tirage au sort, les dernières parties et le classement
 - **Tirage qui favorise les jeux oubliés** (réglable) et **statistiques** sur la fiche de chaque jeu
+- **Scan de la boîte par l'IA** (facultatif) : une photo, et la fiche du jeu se remplit
 - **Mode sombre** automatique (suit l'appareil), forçable depuis l'en-tête
 - Sauvegardes automatiques quotidiennes, import/export JSON (historique compris) et CSV
 - Responsive : grille de 3 cartes par ligne sur ordinateur, 2 sur mobile
@@ -68,14 +69,16 @@ rollup/
 │   ├── index.js               Démarrage, contrôle du dossier de données, sauvegarde quotidienne
 │   ├── app.js                 API REST, couvertures et fichiers de l'interface
 │   ├── db.js                  Base SQLite, migrations au démarrage, sauvegardes
-│   └── covers.js              Couvertures rangées en fichiers (data/covers)
+│   ├── covers.js              Couvertures rangées en fichiers (data/covers)
+│   └── scan.js                Scan de la boîte : appel à l'API Claude d'Anthropic (clé sur le NAS)
 ├── tests/
 │   ├── logic.test.mjs         29 tests de la logique des jeux (filtres, tirage, CSV)
 │   ├── history.test.mjs       12 tests des parties et du classement
 │   ├── server.test.mjs        15 tests du serveur (API, sauvegardes, sécurité des fichiers)
 │   ├── collection.test.mjs    19 tests : couvertures, migration 0.3 → 0.4, démo, import BGG
 │   ├── jeu.test.mjs           7 tests : « déjà joué », poids du tirage, statistiques d'un jeu
-│   └── e2e/scenarios.mjs      50 scénarios dans Chrome (plusieurs appareils, accessibilité)
+│   ├── scan.test.mjs          9 tests du scan, contre un faux serveur Anthropic
+│   └── e2e/scenarios.mjs      58 scénarios dans Chrome (plusieurs appareils, accessibilité)
 ├── .github/workflows/
 │   └── image.yml              Teste l'image comme sur le NAS, puis la publie à chaque version
 ├── Dockerfile
@@ -106,7 +109,7 @@ recopie et rangement des couvertures au démarrage, import BoardGameGeek et jeux
 la démarre **avec `docker-compose.nas.yml`** (dossier de données appartenant à `1000:10`),
 vérifie l'interface et l'API, recrée le conteneur pour s'assurer que les données restent,
 et contrôle que le message d'aide s'affiche quand la ligne `user` est fausse. Il lance aussi les
-50 scénarios Chrome : deux appareils sur le même serveur, mise à jour depuis une base 0.3,
+58 scénarios Chrome : deux appareils sur le même serveur, mise à jour depuis une base 0.3,
 import BGG, tirage, accessibilité (axe-core, clair et sombre), téléphone. puppeteer-core et
 axe-core ne servent qu'à ces tests : ils ne sont jamais copiés dans l'image.
 
@@ -119,7 +122,7 @@ Le NAS la télécharge : pas de SSH, pas de code à copier.
 
 1. Le même numéro doit figurer dans `package.json` (`"version"`) et à la fin de la ligne
    `image:` de [`docker-compose.nas.yml`](docker-compose.nas.yml).
-2. Sur GitHub : **Releases** → **Draft a new release** → étiquette `v0.5.0`
+2. Sur GitHub : **Releases** → **Draft a new release** → étiquette `v0.6.0`
    (même numéro, précédé d'un `v`), cible `main` → **Publish release**.
 3. Onglet **Actions** : « Tester et publier l'image » passe au vert en quelques minutes.
    La publication est refusée si les numéros ne concordent pas.
@@ -277,6 +280,30 @@ poids : 1 s'il est sorti aujourd'hui, +1 tous les 45 jours, jusqu'à 5 (six mois
 à son poids : aucun jeu n'est exclu. Désactivé, tous les jeux ont la même chance. Dans les deux
 cas, le tirage reste dans les filtres et ne ressort pas deux fois de suite le même jeu. Le
 résultat indique « Dernière partie il y a… » quand le jeu a déjà une partie notée.
+
+**Scan de la boîte par l'IA (facultatif).** Dans *Ajouter un jeu*, le bouton *Prendre la photo*
+ouvre l'appareil photo du téléphone (un simple champ fichier : ça marche aussi en http). La photo,
+réduite à 1000 px, part au NAS, qui l'envoie à l'API Claude d'Anthropic avec **sa** clé : le
+navigateur ne voit jamais la clé. L'IA renvoie le nom, l'année, les joueurs, la durée, la
+catégorie, la complexité et une courte description ; la fiche se remplit (champs surlignés tant
+qu'ils ne sont pas retouchés), la photo devient la couverture, et rien n'est enregistré avant que
+tu valides. Si l'IA hésite, elle propose jusqu'à trois jeux (« C'est lequel ? ») ; si elle n'a pas
+lu les chiffres sur la boîte, la fiche le dit. Un jeu déjà dans la bibliothèque est signalé.
+
+Pour l'activer : crée une clé d'API sur platform.claude.com (facturation à l'usage, indépendante
+d'un abonnement Claude), puis dans la configuration Compose du NAS, retire le `#` devant
+`ANTHROPIC_API_KEY` et colle la clé entre les guillemets ; redéploie. Paramètres → *Scan des
+boîtes par l'IA* indique l'état et propose *Vérifier la clé*. Sans clé, le bouton n'apparaît pas.
+
+| Variable | Par défaut | Rôle |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | (vide) | Clé d'API ; absente, le scan est désactivé |
+| `ROLLUP_SCAN_MODEL` | `claude-haiku-5-5` | Modèle utilisé (le plus économique qui lit les images) |
+| `ROLLUP_SCAN_PER_HOUR` | `30` | Scans au plus par heure : Rollup n'a pas de mot de passe |
+
+Seules les photos envoyées au scan partent chez Anthropic, rien d'autre de la bibliothèque.
+API : `POST /api/scan` `{ image: "data:image/jpeg;base64,…" }` → `{ found, reason, candidates[] }` ;
+`POST /api/scan/check` vérifie la clé ; `GET /api/info` indique `scan.enabled`.
 
 **Fiche d'un jeu.** Le bloc *Parties de ce jeu* donne, dès la première partie : nombre de
 parties (dont coopératives), dernière partie, joueur le plus titré (plusieurs en cas

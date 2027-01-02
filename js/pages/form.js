@@ -7,6 +7,7 @@ import { CATEGORIES, COMPLEXITIES, emptyGame, validateGame, isUploadedCover, bgg
 import { qs, qsa, esc, icons, toast, coverMarkup } from '../ui/dom.js';
 import { readImageFile } from '../io.js';
 import { navigate } from '../router.js';
+import { nameKey } from '../bgg.js';
 
 export function renderForm(root, params = {}) {
   const editing = Boolean(params.id);
@@ -32,6 +33,21 @@ export function renderForm(root, params = {}) {
     </div>
 
     <form class="panel" novalidate>
+      ${editing ? '' : `
+      <section class="scan" data-role="scan" hidden aria-labelledby="scan-title">
+        <div class="scan__row">
+          <div class="scan__text">
+            <b id="scan-title">${icons.sparkle} Scanner la boîte</b>
+            <span>Prends la boîte en photo, de face : l’IA reconnaît le jeu et remplit la fiche. Tu vérifies avant d’enregistrer.</span>
+          </div>
+          <label class="btn btn--accent scan__btn">
+            ${icons.camera} Prendre la photo
+            <input type="file" accept="image/*" capture="environment" data-role="scan-file" class="visually-hidden">
+          </label>
+        </div>
+        <div class="scan__status" data-role="scan-status" aria-live="polite"></div>
+      </section>`}
+
       <div class="field">
         <label for="name">Nom du jeu *</label>
         <input type="text" id="name" name="name" value="${esc(draft.name)}" maxlength="120" required
@@ -182,6 +198,98 @@ export function renderForm(root, params = {}) {
 
   qs('#name', form).addEventListener('input', refreshPreview);
 
+  /* ---------- Scan de la boîte par l'IA (ajout seulement, NAS avec clé configurée) ---------- */
+  const scanPanel = qs('[data-role="scan"]', form);
+  if (scanPanel) {
+    store.scanStatus().then((st) => { if (st.enabled && scanPanel.isConnected) scanPanel.hidden = false; });
+    const scanInput = qs('[data-role="scan-file"]', scanPanel);
+    const scanStatus = qs('[data-role="scan-status"]', scanPanel);
+    let photo = null;
+
+    const setBusy = (busy) => {
+      scanPanel.classList.toggle('is-busy', busy);
+      scanInput.disabled = busy;
+    };
+    const note = (html, kind = '') => `<p class="scan__note${kind ? ` scan__note--${kind}` : ''}">${html}</p>`;
+
+    /** Remplit le formulaire avec la fiche proposée ; la photo devient la couverture. */
+    function apply(c) {
+      const set = (id, value) => {
+        const el = qs(`#${id}`, form);
+        el.value = value ?? '';
+        el.classList.add('is-ai');
+      };
+      set('name', c.name);
+      set('minPlayers', c.minPlayers);
+      set('maxPlayers', c.maxPlayers);
+      set('duration', c.duration);
+      set('category', c.category);
+      set('complexity', c.complexity);
+      set('year', c.year ?? '');
+      if (c.description) set('description', c.description);
+      if (!draft.image && photo) {
+        draft.image = photo;
+        qs('#image', form).value = '';
+      }
+      refreshPreview();
+      showErrors({});
+
+      const sure = c.confidence === 'haute' ? '' : c.confidence === 'moyenne' ? ' (identification probable)' : ' (identification incertaine)';
+      const check = c.verify
+        ? '<b>Vérifie le nombre de joueurs et la durée</b> : l’IA ne les a pas lus sur la boîte.'
+        : 'Jette un œil avant d’enregistrer.';
+      const dup = store.getAll().find((g) => nameKey(g.name) === nameKey(c.name));
+      scanStatus.innerHTML = note(`${icons.sparkle}<span>Fiche remplie d’après ta photo${sure}. ${check}</span>`, 'ok')
+        + (dup ? note(`Tu as déjà « ${esc(dup.name)} » dans ta bibliothèque. <a href="#/jeu/${esc(dup.id)}">Voir sa fiche</a>`, 'warn') : '');
+    }
+
+    /** L'IA hésite : on demande lequel (ou confirmation s'il n'y en a qu'un). */
+    function ask(candidates) {
+      const one = candidates.length === 1;
+      const none = one ? 'Non' : candidates.length === 2 ? 'Aucun des deux' : 'Aucun de ceux-là';
+      scanStatus.innerHTML = `
+        <div class="scan__choices">
+          ${note(one ? `C’est bien « ${esc(candidates[0].name)} » ?` : 'C’est lequel ?')}
+          <div class="chips" role="group" aria-label="Jeux possibles">
+            ${candidates.map((c, i) => `<button type="button" class="chip__label" data-pick="${i}">${one ? 'Oui, c’est lui' : `${esc(c.name)}${c.year ? ` (${c.year})` : ''}`}</button>`).join('')}
+            <button type="button" class="chip__label" data-pick="none">${none}</button>
+          </div>
+        </div>`;
+      qsa('[data-pick]', scanStatus).forEach((btn) => btn.addEventListener('click', () => {
+        if (btn.dataset.pick === 'none') {
+          scanStatus.innerHTML = note('D’accord : remplis la fiche à la main, ou réessaie avec une autre photo.');
+          qs('#name', form).focus();
+          return;
+        }
+        apply(candidates[Number(btn.dataset.pick)]);
+      }));
+      qs('[data-pick]', scanStatus).focus();
+    }
+
+    scanInput.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      setBusy(true);
+      scanStatus.innerHTML = note('<span class="spinner" aria-hidden="true"></span><span>Analyse de la photo…</span>');
+      try {
+        photo = await readImageFile(file, 1000, 0.85);
+        const result = await store.scanBox(photo);
+        if (!result.found) {
+          scanStatus.innerHTML = note(`${esc(result.reason)} Réessaie avec la boîte de face, bien éclairée, ou remplis la fiche à la main.`, 'warn');
+        } else if (result.candidates.length === 1 && result.candidates[0].confidence !== 'faible') {
+          apply(result.candidates[0]);
+        } else {
+          ask(result.candidates);
+        }
+      } catch (err) {
+        scanStatus.innerHTML = note(esc(err.message || 'Analyse impossible.'), 'error');
+      } finally {
+        setBusy(false);
+      }
+    });
+  }
+
   /* ---------- Validation ---------- */
   function showErrors(errors) {
     qsa('[data-error]', form).forEach((node) => {
@@ -198,6 +306,7 @@ export function renderForm(root, params = {}) {
   }
 
   form.addEventListener('input', (e) => {
+    e.target.classList?.remove('is-ai'); // champ rempli par l'IA, puis retouché à la main
     // On efface l'erreur dès que l'utilisateur corrige le champ.
     const name = e.target.name;
     const node = qs(`[data-error="${name}"]`, form);

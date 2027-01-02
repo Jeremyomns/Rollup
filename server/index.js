@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDatabase } from './db.js';
 import { createApp } from './app.js';
+import { scannerFromEnv } from './scan.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -82,7 +83,11 @@ if (!checkDataDir()) {
   const timer = setInterval(autoBackup, 60 * 60 * 1000);
   timer.unref();
 
-  const server = http.createServer(createApp({ db, staticDir: root, version }));
+  const scanner = scannerFromEnv();
+  console.log(scanner.enabled
+    ? `[rollup] scan des boîtes activé (modèle ${scanner.model})`
+    : '[rollup] scan des boîtes désactivé (pas de ANTHROPIC_API_KEY)');
+  const server = http.createServer(createApp({ db, staticDir: root, version, scanner }));
   server.requestTimeout = 60_000;
 
   server.listen(PORT, HOST, () => {

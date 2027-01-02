@@ -10,6 +10,7 @@
    ============================================================= */
 import puppeteer from 'puppeteer-core';
 import { spawn } from 'node:child_process';
+import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,9 +30,11 @@ if (!CHROME) {
   process.exit(1);
 }
 const servers = [];
-function startServer(port, dataDir) {
+function startServer(port, dataDir, extraEnv = {}) {
+  const env = { ...process.env, PORT: String(port), DATA_DIR: dataDir, HOST: '127.0.0.1', ...extraEnv };
+  if (!('ANTHROPIC_API_KEY' in extraEnv)) delete env.ANTHROPIC_API_KEY; // scan désactivé sauf demande
   const p = spawn('node', ['--disable-warning=ExperimentalWarning', 'server/index.js'], {
-    cwd: ROOT, env: { ...process.env, PORT: String(port), DATA_DIR: dataDir, HOST: '127.0.0.1' }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'],
   });
   servers.push(p);
   return new Promise((resolve, reject) => {
@@ -820,6 +823,177 @@ console.log('\nJeu 0.5.0 : déjà joué, tirage pondéré, statistiques');
 
   await ctx.close();
   await stop(srvJ);
+}
+
+console.log('\nScan de la boîte par l’IA (0.6.0)');
+{
+  // Faux service Anthropic : même format de réponse que l'API Messages.
+  const fake = { reply: null, seen: [] };
+  const anthropic = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw || '{}');
+    fake.seen.push({ headers: req.headers, body });
+    const { status = 200, json } = fake.reply(body);
+    res.writeHead(status, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(json));
+  });
+  await new Promise((r) => anthropic.listen(0, '127.0.0.1', r));
+  const tool = (input) => ({ json: { type: 'message', role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'fiche_jeu', input }] } });
+  const WINGSPAN = {
+    nom: 'Wingspan', annee: 2019, joueurs_min: 1, joueurs_max: 5, duree_minutes: 70, categorie: 'strategie',
+    complexite: 'intermediaire', confiance: 'haute', chiffres_surs: true, description: 'Attirer des oiseaux dans sa réserve naturelle.',
+  };
+
+  const S = 'http://127.0.0.1:4116';
+  const srvS = await startServer(4116, `${TMP}/s`, {
+    ANTHROPIC_API_KEY: 'sk-ant-e2e-secret', ANTHROPIC_BASE_URL: `http://127.0.0.1:${anthropic.address().port}`,
+  });
+  const apiS = async (p) => (await fetch(`${S}/api/${p}`)).json();
+  const { ctx, page } = await device(`${S}/#/`);
+
+  // Photo de boîte produite par Chrome.
+  const photo = await page.evaluate(() => {
+    const c = document.createElement('canvas'); c.width = 1400; c.height = 1400;
+    const x = c.getContext('2d'); x.fillStyle = '#0e7490'; x.fillRect(0, 0, 1400, 1400);
+    x.fillStyle = '#fff'; x.font = 'bold 160px sans-serif'; x.fillText('WINGSPAN', 120, 700);
+    return c.toDataURL('image/jpeg', 0.9);
+  });
+  fs.writeFileSync(`${TMP}/boite.jpg`, Buffer.from(photo.split(',')[1], 'base64'));
+
+  /** Ouvre « Ajouter un jeu » et envoie la photo au bouton de scan. */
+  async function scan(reply) {
+    fake.reply = reply;
+    await page.goto(`${S}/#/ajouter`, { waitUntil: 'networkidle0' });
+    await page.reload({ waitUntil: 'networkidle0' }); // formulaire neuf, même si la page était déjà ouverte
+    await page.waitForSelector('[data-role="scan"]:not([hidden])');
+    await (await page.$('[data-role="scan-file"]')).uploadFile(`${TMP}/boite.jpg`);
+    await page.waitForFunction(() => {
+      const st = document.querySelector('[data-role="scan-status"]');
+      return st && !st.querySelector('.spinner') && st.textContent.trim();
+    }, { timeout: 15000 });
+  }
+  const values = () => page.evaluate(() => Object.fromEntries(
+    ['name', 'minPlayers', 'maxPlayers', 'duration', 'category', 'complexity', 'year', 'description']
+      .map((id) => [id, document.getElementById(id).value]),
+  ));
+
+  await test('sans clé sur le NAS, pas de bouton de scan ; avec la clé, il apparaît', async () => {
+    const other = await device(`${A}/#/ajouter`);
+    await sleep(500);
+    assert.equal(await other.page.$eval('[data-role="scan"]', (n) => n.hidden), true);
+    await other.page.goto(`${A}/#/parametres`, { waitUntil: 'networkidle0' });
+    await other.page.waitForFunction(() => /Désactivé/.test(document.querySelector('[data-role="scan-state"]')?.textContent || ''));
+    assert.match(await text(other.page, '[data-role="scan-state"]'), /ANTHROPIC_API_KEY/);
+    await other.ctx.close();
+    await page.goto(`${S}/#/ajouter`, { waitUntil: 'networkidle0' });
+    await page.waitForSelector('[data-role="scan"]:not([hidden])');
+    // En modification, pas de scan : il écraserait une fiche existante.
+    const id = (await apiS('games'))[0].id;
+    await page.goto(`${S}/#/jeu/${id}/modifier`, { waitUntil: 'networkidle0' });
+    assert.equal(await page.$('[data-role="scan"]'), null);
+  });
+
+  await test('photo → fiche remplie, photo en couverture, enregistrée comme un ajout normal', async () => {
+    fake.seen.length = 0;
+    await scan(() => tool({ reconnu: true, propositions: [WINGSPAN] }));
+    assert.match(await text(page, '.scan__note--ok'), /Fiche remplie d’après ta photo\. Jette un œil/);
+    assert.deepEqual(await values(), {
+      name: 'Wingspan', minPlayers: '1', maxPlayers: '5', duration: '70', category: 'strategie',
+      complexity: 'intermediaire', year: '2019', description: 'Attirer des oiseaux dans sa réserve naturelle.',
+    });
+    assert.ok((await page.$$('.is-ai')).length >= 7, 'champs remplis par l’IA signalés');
+    assert.ok(await page.$eval('[data-role="preview"] .cover__img', (i) => i.src.startsWith('data:image/jpeg')));
+    // Ce qui est parti vers « Anthropic » : la photo réduite, la clé du NAS.
+    const sent = fake.seen[0];
+    assert.equal(sent.headers['x-api-key'], 'sk-ant-e2e-secret');
+    const img = sent.body.messages[0].content[0].source;
+    assert.equal(img.media_type, 'image/jpeg');
+    assert.ok(Buffer.byteLength(img.data, 'base64') < 400_000, 'photo réduite avant envoi');
+    // Retouche d'un champ : la marque IA disparaît sur ce champ seulement.
+    await page.$eval('#duration', (n) => { n.value = ''; });
+    await page.type('#duration', '60');
+    assert.equal(await page.$eval('#duration', (n) => n.classList.contains('is-ai')), false);
+    await page.click('form button[type="submit"]');
+    await page.waitForFunction(() => /#\/jeu\/[^/]+$/.test(location.hash));
+    const saved = (await apiS('games')).find((g) => g.name === 'Wingspan');
+    assert.deepEqual({ y: saved.year, c: saved.category, d: saved.duration, max: saved.maxPlayers }, { y: 2019, c: 'strategie', d: 60, max: 5 });
+    assert.match(saved.image, /^covers\/[a-f0-9]{32}\.jpg$/);
+  });
+
+  await test('jeu déjà dans la bibliothèque : prévenu, avec un lien vers sa fiche', async () => {
+    await scan(() => tool({ reconnu: true, propositions: [WINGSPAN] }));
+    await page.waitForSelector('.scan__note--warn a');
+    assert.match(await text(page, '.scan__note--warn'), /Tu as déjà « Wingspan »/);
+  });
+
+  await test('l’IA hésite : « C’est lequel ? », puis le choix remplit la fiche', async () => {
+    await scan(() => tool({ reconnu: true, propositions: [
+      { ...WINGSPAN, nom: 'Wyrmspan', annee: 2024, duree_minutes: 90, confiance: 'moyenne' },
+      { ...WINGSPAN, confiance: 'moyenne', chiffres_surs: false },
+    ] }));
+    assert.match(await text(page, '.scan__choices'), /C’est lequel \?/);
+    const chips = await page.$$eval('[data-pick]', (b) => b.map((x) => x.textContent.trim()));
+    assert.deepEqual(chips, ['Wyrmspan (2024)', 'Wingspan (2019)', 'Aucun des deux']);
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset.pick), '0', 'le focus va sur le premier choix');
+    await page.click('[data-pick="1"]');
+    await page.waitForSelector('.scan__note--ok');
+    assert.equal((await values()).name, 'Wingspan');
+    assert.match(await text(page, '.scan__note--ok'), /identification probable.*Vérifie le nombre de joueurs et la durée/);
+  });
+
+  await test('une seule proposition incertaine : confirmation demandée ; « Non » laisse la fiche vide', async () => {
+    await scan(() => tool({ reconnu: true, propositions: [{ ...WINGSPAN, confiance: 'faible' }] }));
+    assert.match(await text(page, '.scan__choices'), /C’est bien « Wingspan » \?/);
+    await page.click('[data-pick="none"]');
+    assert.equal((await values()).name, '');
+    assert.match(await text(page, '[data-role="scan-status"]'), /remplis la fiche à la main/);
+  });
+
+  await test('photo sans jeu, clé refusée : messages clairs, rien n’est rempli', async () => {
+    await scan(() => tool({ reconnu: false, raison: 'Je ne vois pas de boîte de jeu sur cette photo.', propositions: [] }));
+    assert.match(await text(page, '.scan__note--warn'), /Je ne vois pas de boîte de jeu.*Réessaie avec la boîte de face/);
+    assert.equal((await values()).name, '');
+    await scan(() => ({ status: 401, json: { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } } }));
+    assert.match(await text(page, '.scan__note--error'), /Clé d’API refusée par Anthropic/);
+  });
+
+  await test('Paramètres : scan « Activé », « Vérifier la clé » interroge l’IA', async () => {
+    fake.reply = () => ({ json: { type: 'message', content: [{ type: 'text', text: 'ok' }] } });
+    await page.goto(`${S}/#/parametres`, { waitUntil: 'networkidle0' });
+    await page.waitForSelector('[data-action="scan-check"]');
+    assert.match(await text(page, '[data-role="scan-state"]'), /Activé.*claude-haiku-5-5/s);
+    assert.doesNotMatch(await page.content(), /sk-ant-e2e-secret/, 'la clé n’apparaît jamais dans la page');
+    await page.click('[data-action="scan-check"]');
+    await page.waitForFunction(() => /Clé acceptée/.test(document.querySelector('.toast')?.textContent || ''));
+  });
+
+  await test('téléphone et accessibilité : panneau de scan et résultats, clair et sombre', async () => {
+    const problems = [];
+    for (const scheme of ['light', 'dark']) {
+      await page.evaluate((t) => localStorage.setItem('rollup.theme', t), scheme);
+      await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+      for (const reply of [
+        () => tool({ reconnu: true, propositions: [WINGSPAN] }),
+        () => tool({ reconnu: true, propositions: [{ ...WINGSPAN, nom: 'Wyrmspan', confiance: 'moyenne' }, { ...WINGSPAN, confiance: 'moyenne' }] }),
+      ]) {
+        await scan(reply);
+        const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        if (wide > 0) problems.push(`${scheme} : la page dépasse de ${wide} px`);
+        await page.addScriptTag({ content: AXE });
+        const v = await page.evaluate(async () => (await window.axe.run('form', { resultTypes: ['violations'] })).violations
+          .filter((x) => ['serious', 'critical'].includes(x.impact)).map((x) => `${x.id} (${x.nodes[0].target.join(' ')})`));
+        if (v.length) problems.push(`${scheme} : ${v.join(', ')}`);
+      }
+    }
+    await page.setViewport({ width: 1200, height: 900 });
+    await page.evaluate(() => localStorage.setItem('rollup.theme', 'light'));
+    assert.deepEqual(problems, []);
+  });
+
+  await ctx.close();
+  await stop(srvS);
+  anthropic.close();
 }
 
 console.log('\nCollection 0.4.0');

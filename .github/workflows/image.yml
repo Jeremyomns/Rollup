@@ -80,6 +80,8 @@ jobs:
           done
           version=$(node -p "require('./package.json').version")
           curl -fsS "$base/api/info" | grep -q "\"version\":\"$version\""
+          # Sans clé dans le compose, le scan par l'IA est annoncé désactivé.
+          curl -fsS "$base/api/info" | grep -q '"scan":{"enabled":false'
           curl -fsS -X PUT "$base/api/games/ci-1" -H 'Content-Type: application/json' \
             -d '{"name":"Jeu de la CI","minPlayers":2,"maxPlayers":4,"duration":30}' | grep -q 'Jeu de la CI'
           curl -fsS -X PUT "$base/api/players/ci-p" -H 'Content-Type: application/json' -d '{"name":"Joueur CI"}' | grep -q 'Joueur CI'

@@ -137,6 +137,12 @@ export function renderSettings(root) {
         </p>
       </section>
 
+      ${store.isShared ? `
+      <section class="panel" data-role="scan-panel">
+        <div class="panel__head"><h2 class="panel__title">Scan des boîtes par l’IA</h2></div>
+        <div data-role="scan-state"><p class="field__hint">Lecture de l’état du scan…</p></div>
+      </section>` : ''}
+
       <section class="panel">
         <div class="panel__head"><h2 class="panel__title">Sauvegarder ma bibliothèque</h2></div>
         <div class="settings-row">
@@ -220,6 +226,46 @@ export function renderSettings(root) {
   }
 
   function bind() {
+    /* Scan des boîtes : activé si la clé est dans la configuration du NAS. */
+    const scanState = qs('[data-role="scan-state"]', root);
+    if (scanState) {
+      store.scanStatus({ refresh: true }).then((st) => {
+        if (!scanState.isConnected) return;
+        scanState.innerHTML = st.enabled
+          ? `
+            <div class="settings-row">
+              <div class="settings-row__text">
+                <b>Activé</b>
+                <span>Dans « Ajouter un jeu », le bouton <i>Prendre la photo</i> remplit la fiche. La photo est envoyée à Anthropic pour l’analyse
+                  (modèle ${esc(st.model)}, facturé à l’usage sur ton compte), 30 scans par heure au plus.</span>
+              </div>
+              <button type="button" class="btn btn--ghost" data-action="scan-check">${icons.check} Vérifier la clé</button>
+            </div>`
+          : `
+            <div class="settings-row">
+              <div class="settings-row__text">
+                <b>Désactivé</b>
+                <span>Pour l’activer : crée une clé d’API sur <a href="https://platform.claude.com" target="_blank" rel="noopener">platform.claude.com</a>
+                  (facturation à l’usage, indépendante de ton abonnement Claude). Puis dans UGOS : Docker › Projet › rollup › Configuration Compose,
+                  ajoute sous <code>environment:</code> la ligne ci-dessous avec ta clé, et redéploie. La clé reste sur le NAS.</span>
+              </div>
+            </div>
+            <pre class="code-line">      ANTHROPIC_API_KEY: "sk-ant-…"</pre>`;
+        qs('[data-action="scan-check"]', scanState)?.addEventListener('click', async (e) => {
+          const btn = e.currentTarget;
+          btn.disabled = true;
+          try {
+            await store.checkScan();
+            toast('Clé acceptée par Anthropic : le scan est prêt.', 'success');
+          } catch (err) {
+            toast(err.message || 'Vérification impossible.', 'error', 7000);
+          } finally {
+            btn.disabled = false;
+          }
+        });
+      });
+    }
+
     qs('[data-role="weighted-draw"]', root).addEventListener('change', async (e) => {
       const on = e.target.checked;
       try {
