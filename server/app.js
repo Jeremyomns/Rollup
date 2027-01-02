@@ -33,6 +33,14 @@ const MIME = {
 /** Seuls ces fichiers et dossiers sont servis : jamais server/, data/, package.json… */
 const PUBLIC_FILES = new Set(['/index.html', '/manifest.webmanifest']);
 const PUBLIC_DIRS = ['/css/', '/js/', '/assets/'];
+/**
+ * Adresses que l'iPhone essaie d'office à la racine du site pour l'icône d'écran d'accueil,
+ * en plus de celle indiquée dans la page : on y sert l'icône de 180 px.
+ */
+const ALIASES = {
+  '/apple-touch-icon.png': '/assets/icon-180.png',
+  '/apple-touch-icon-precomposed.png': '/assets/icon-180.png',
+};
 
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -124,6 +132,7 @@ function serveStatic(req, res, staticDir, pathname) {
   try { rel = decodeURIComponent(rel); } catch { return false; }
   // Après décodage, « %2e%2e/ » devient « ../ » : on normalise AVANT de vérifier la liste blanche.
   rel = path.posix.normalize(rel);
+  rel = ALIASES[rel] ?? rel;
 
   const allowed = PUBLIC_FILES.has(rel) || PUBLIC_DIRS.some((d) => rel.startsWith(d));
   if (!allowed || rel.includes('\0')) return false;
