@@ -116,16 +116,21 @@ export function renderForm(root, params = {}) {
       </div>
 
       <div class="grid-2">
-        <label class="switch field">
-          <input type="checkbox" name="favorite" ${draft.favorite ? 'checked' : ''}>
-          <span class="switch__track"></span>
-          <span class="switch__label">${icons.star} Jeu favori</span>
-        </label>
-        <label class="switch field">
-          <input type="checkbox" name="played" ${draft.played ? 'checked' : ''}>
-          <span class="switch__track"></span>
-          <span class="switch__label">Déjà joué</span>
-        </label>
+        <div class="switch-field">
+          <label class="switch">
+            <input type="checkbox" name="favorite" ${draft.favorite ? 'checked' : ''}>
+            <span class="switch__track"></span>
+            <span class="switch__label">${icons.star} Jeu favori</span>
+          </label>
+        </div>
+        <div class="switch-field">
+          <label class="switch">
+            <input type="checkbox" name="played" ${draft.played ? 'checked' : ''} aria-describedby="played-hint">
+            <span class="switch__track"></span>
+            <span class="switch__label">Déjà joué avant Rollup</span>
+          </label>
+          <p class="field__hint" id="played-hint" style="margin:.3rem 0 0">Une partie notée dans Rollup compte d’office comme « déjà joué ».</p>
+        </div>
       </div>
 
       <div style="display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.5rem">

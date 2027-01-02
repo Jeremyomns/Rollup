@@ -32,6 +32,15 @@ jobs:
       - name: Tests (logique métier et serveur)
         run: npm test
 
+      # Scénarios de bout en bout dans le Chrome du runner : plusieurs « appareils »
+      # sur un vrai serveur, accessibilité (axe-core) comprise. Les dépendances de test
+      # (puppeteer-core, axe-core) ne sont jamais copiées dans l'image.
+      - name: Dépendances des tests Chrome
+        run: npm ci --no-audit --no-fund
+
+      - name: Tests dans Chrome
+        run: npm run test:e2e
+
       - uses: docker/setup-buildx-action@v4
 
       - name: Construire l'image

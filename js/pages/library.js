@@ -49,7 +49,7 @@ export function renderLibrary(root) {
 
   function refresh({ withFilters = true } = {}) {
     const all = store.getAll();
-    const matching = sortGames(filterGames(all, filters), uiState.sortBy);
+    const matching = sortGames(filterGames(all, filters, store.isPlayedFn()), uiState.sortBy);
 
     subtitle.textContent = all.length
       ? `${matching.length} jeu${matching.length > 1 ? 'x' : ''} affiché${matching.length > 1 ? 's' : ''} sur ${all.length} au total.`

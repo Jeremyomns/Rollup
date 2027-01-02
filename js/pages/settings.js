@@ -120,9 +120,22 @@ export function renderSettings(root) {
       <div class="page-head">
         <div>
           <h1>Paramètres</h1>
-          <p>Sauvegarde, restauration et gestion de tes données.</p>
+          <p>Tirage au sort, sauvegarde, restauration et gestion de tes données.</p>
         </div>
       </div>
+
+      <section class="panel">
+        <div class="panel__head"><h2 class="panel__title">Tirage au sort</h2></div>
+        <label class="switch settings-switch">
+          <input type="checkbox" data-role="weighted-draw" ${store.weightedDraw() ? 'checked' : ''} aria-describedby="weighted-hint">
+          <span class="switch__track" aria-hidden="true"></span>
+          <span class="switch__label"><b>Favoriser les jeux pas sortis depuis longtemps</b></span>
+        </label>
+        <p class="field__hint" id="weighted-hint">
+          Un jeu joué hier garde une chance, mais un jeu oublié depuis six mois ou jamais joué en a cinq fois plus.
+          Désactivé, tous les jeux ont la même chance.${store.isShared ? ' Réglage commun à tous tes appareils.' : ''}
+        </p>
+      </section>
 
       <section class="panel">
         <div class="panel__head"><h2 class="panel__title">Sauvegarder ma bibliothèque</h2></div>
@@ -207,6 +220,17 @@ export function renderSettings(root) {
   }
 
   function bind() {
+    qs('[data-role="weighted-draw"]', root).addEventListener('change', async (e) => {
+      const on = e.target.checked;
+      try {
+        await store.setMeta('weightedDraw', on);
+        toast(on ? 'Les jeux oubliés sortiront plus souvent.' : 'Tirage au hasard pur : même chance pour tous.', 'success');
+      } catch (err) {
+        e.target.checked = !on;
+        toast(err.message || 'Réglage non enregistré.', 'error', 6000);
+      }
+    });
+
     qs('[data-action="export-json"]', root).addEventListener('click', async (e) => {
       if (!store.count()) { toast('Rien à exporter : la bibliothèque est vide.', 'error'); return; }
       const btn = e.currentTarget;

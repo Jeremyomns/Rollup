@@ -7,9 +7,10 @@
 import { store } from '../store.js';
 import { uiState } from '../state.js';
 import {
-  filterGames, pickRandomGame, hasActiveFilters,
+  filterGames, hasActiveFilters,
   playersLabel, durationLabel, categoryLabel, complexityLabel,
 } from '../model.js';
+import { pickGame, relativeDay } from '../history.js';
 import { qs, esc, icons, coverMarkup, emptyState, badgeCategory, badgeComplexity, clampedText, fitClamps } from '../ui/dom.js';
 import { filtersPanel, bindFilters } from '../ui/filters.js';
 import { rollDice, ROLLING_LABEL } from '../ui/dice.js';
@@ -76,7 +77,7 @@ export function renderHome(root) {
 
   /* ---------- Rafraîchissement ---------- */
   function matchingGames() {
-    return filterGames(store.getAll(), filters);
+    return filterGames(store.getAll(), filters, store.isPlayedFn());
   }
 
   function refreshCounters() {
@@ -102,6 +103,14 @@ export function renderHome(root) {
     filtersHost.innerHTML = filtersPanel(filters, { matching: matching.length, total: store.count() });
   }
 
+  /** Ligne discrète : depuis quand le jeu n'est pas sorti (d'après les parties notées). */
+  function lastLine(game) {
+    const last = store.lastPlayedOf(game.id);
+    return last
+      ? `<p class="draw-result__last">${icons.history}<span>Dernière partie ${esc(relativeDay(last))}</span></p>`
+      : '';
+  }
+
   /** Carte de présentation du jeu tiré au sort. */
   function renderDraw(game) {
     if (!game) {
@@ -124,8 +133,9 @@ export function renderHome(root) {
               <span class="badge">${icons.clock}${esc(durationLabel(game.duration))}</span>
               ${badgeCategory(game)}
               ${badgeComplexity(game)}
-              ${game.played ? '' : '<span class="badge badge--accent">Jamais joué</span>'}
+              ${store.isPlayed(game) ? '' : '<span class="badge badge--accent">Jamais joué</span>'}
             </div>
+            ${lastLine(game)}
             ${game.description ? clampedText(game.description, { lines: 4, className: 'draw-result__desc' }) : ''}
             <div class="draw-result__actions">
               <button type="button" class="btn btn--accent" data-action="redraw">${icons.dice} Un autre jeu</button>
@@ -174,7 +184,12 @@ export function renderHome(root) {
     drawBtn.innerHTML = drawLabel;
 
     if (!matching.length) { renderNoMatch(); refreshCounters(); return; }
-    renderDraw(pickRandomGame(matching, uiState.lastDrawId));
+    // Tirage pondéré (réglage actif d'office) : un jeu oublié a plus de chances qu'un jeu sorti hier.
+    renderDraw(pickGame(matching, {
+      weighted: store.weightedDraw(),
+      last: store.lastPlayed(),
+      excludeId: uiState.lastDrawId,
+    }));
     refreshCounters();
   }
 
