@@ -724,6 +724,54 @@ pre.code-line {
   font-size: .82rem; color: var(--text);
 }
 
+/* Cadrage de la photo avant le scan (0.6.2) */
+.modal--crop { padding: .6rem; }
+.crop {
+  display: flex; flex-direction: column; gap: .8rem;
+  width: min(96vw, 560px); max-height: calc(100dvh - 1.2rem);
+  padding: 1rem; border-radius: var(--radius-lg);
+  background: var(--surface); box-shadow: var(--shadow-lg);
+  animation: pop var(--t) both;
+}
+.crop__head h2 { font-size: 1.15rem; margin: 0 0 .2rem; }
+.crop__head p { margin: 0; font-size: .88rem; color: var(--text-soft); }
+.crop__view {
+  flex: 1 1 auto; min-height: 0;
+  display: grid; place-items: center;
+  padding: .6rem; border-radius: var(--radius); background: #0d0f1c;
+}
+.crop__stage {
+  position: relative; display: inline-block; max-width: 100%;
+  overflow: hidden; border-radius: 4px;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.crop__img {
+  display: block; max-width: 100%;
+  max-height: calc(100dvh - 15rem); width: auto; height: auto;
+  pointer-events: none;
+}
+/* Tout ce qui est hors du cadre est assombri : on voit d'un coup ce qui partira. */
+.crop__frame {
+  position: absolute; box-sizing: border-box; cursor: move;
+  border: 1.5px solid rgba(255, 255, 255, .95);
+  box-shadow: 0 0 0 100vmax rgba(8, 10, 20, .62);
+  outline: none;
+}
+.crop__frame:focus-visible { border-color: #fff; box-shadow: 0 0 0 3px var(--primary), 0 0 0 100vmax rgba(8, 10, 20, .62); }
+.crop__frame.is-dragging { border-color: #fff; }
+/* Coins en équerre, comme un viseur ; zone de toucher élargie à 44 px. */
+.crop__corner { position: absolute; width: 24px; height: 24px; border: 0 solid #fff; }
+.crop__corner::before { content: ''; position: absolute; inset: -12px; }
+.crop__corner--nw { top: -3px; left: -3px; border-top-width: 4px; border-left-width: 4px; cursor: nwse-resize; }
+.crop__corner--ne { top: -3px; right: -3px; border-top-width: 4px; border-right-width: 4px; cursor: nesw-resize; }
+.crop__corner--sw { bottom: -3px; left: -3px; border-bottom-width: 4px; border-left-width: 4px; cursor: nesw-resize; }
+.crop__corner--se { bottom: -3px; right: -3px; border-bottom-width: 4px; border-right-width: 4px; cursor: nwse-resize; }
+.crop__actions { display: flex; justify-content: flex-end; gap: .6rem; }
+.crop__actions .btn svg { width: 18px; height: 18px; }
+@media (max-width: 480px) {
+  .crop__actions .btn { flex: 1; justify-content: center; }
+}
+
 /* ---------- 10 ter. Collection (0.4.0) : démo, BoardGameGeek ---------- */
 .btn--sm { padding: .42rem .85rem; font-size: .85rem; }
 .btn--sm svg { width: 16px; height: 16px; }

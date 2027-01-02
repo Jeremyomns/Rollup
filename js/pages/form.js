@@ -8,6 +8,7 @@ import { qs, qsa, esc, icons, toast, coverMarkup } from '../ui/dom.js';
 import { readImageFile } from '../io.js';
 import { navigate } from '../router.js';
 import { nameKey } from '../bgg.js';
+import { cropPhoto } from '../ui/crop-dialog.js';
 
 export function renderForm(root, params = {}) {
   const editing = Boolean(params.id);
@@ -270,10 +271,22 @@ export function renderForm(root, params = {}) {
       const file = e.target.files?.[0];
       e.target.value = '';
       if (!file) return;
+      // D'abord le cadrage : seule la boîte part à l'IA, et devient la couverture.
+      let framed;
+      try {
+        framed = await cropPhoto(file);
+      } catch (err) {
+        scanStatus.innerHTML = note(esc(err.message || 'Photo illisible.'), 'error');
+        return;
+      }
+      if (!framed) {
+        scanStatus.innerHTML = ''; // annulé : rien n'est envoyé
+        return;
+      }
+      photo = framed;
       setBusy(true);
       scanStatus.innerHTML = note('<span class="spinner" aria-hidden="true"></span><span>Analyse de la photo…</span>');
       try {
-        photo = await readImageFile(file, 1000, 0.85);
         const result = await store.scanBox(photo);
         if (!result.found) {
           scanStatus.innerHTML = note(`${esc(result.reason)} Réessaie avec la boîte de face, bien éclairée, ou remplis la fiche à la main.`, 'warn');

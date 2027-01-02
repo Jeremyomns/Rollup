@@ -868,6 +868,9 @@ console.log('\nScan de la boîte par l’IA (0.6.0)');
     await page.reload({ waitUntil: 'networkidle0' }); // formulaire neuf, même si la page était déjà ouverte
     await page.waitForSelector('[data-role="scan"]:not([hidden])');
     await (await page.$('[data-role="scan-file"]')).uploadFile(`${TMP}/boite.jpg`);
+    // Cadrage (0.6.2) : on garde le cadre proposé et on lance l'analyse.
+    await page.waitForSelector('.modal--crop [data-act="ok"]');
+    await page.click('.modal--crop [data-act="ok"]');
     await page.waitForFunction(() => {
       const st = document.querySelector('[data-role="scan-status"]');
       return st && !st.querySelector('.spinner') && st.textContent.trim();
@@ -966,6 +969,132 @@ console.log('\nScan de la boîte par l’IA (0.6.0)');
     assert.doesNotMatch(await page.content(), /sk-ant-e2e-secret/, 'la clé n’apparaît jamais dans la page');
     await page.click('[data-action="scan-check"]');
     await page.waitForFunction(() => /Clé acceptée/.test(document.querySelector('.toast')?.textContent || ''));
+  });
+
+  /* ---------- Cadrage de la boîte (0.6.2) ---------- */
+  // Photo-cible : fond rouge, « boîte » bleue de 200 à 800 px sur 1000.
+  const target = await page.evaluate(() => {
+    const c = document.createElement('canvas'); c.width = 1000; c.height = 1000;
+    const x = c.getContext('2d'); x.fillStyle = '#e11d48'; x.fillRect(0, 0, 1000, 1000);
+    x.fillStyle = '#1d4ed8'; x.fillRect(200, 200, 600, 600);
+    return c.toDataURL('image/png');
+  });
+  fs.writeFileSync(`${TMP}/cible.png`, Buffer.from(target.split(',')[1], 'base64'));
+
+  async function openCrop(file) {
+    await page.goto(`${S}/#/ajouter`, { waitUntil: 'networkidle0' });
+    await page.reload({ waitUntil: 'networkidle0' });
+    await page.waitForSelector('[data-role="scan"]:not([hidden])');
+    await (await page.$('[data-role="scan-file"]')).uploadFile(file);
+    await page.waitForSelector('.modal--crop .crop__frame');
+    await page.waitForFunction(() => document.querySelector('.crop__img')?.naturalWidth > 0);
+    await sleep(350); // fin de l'animation d'ouverture
+  }
+  /** Couleurs de l'image aux quatre coins (à 12 px du bord) et au centre. */
+  const sample = (dataUrl) => page.evaluate(async (src) => {
+    const img = new Image(); img.src = src; await img.decode();
+    const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+    const x = c.getContext('2d'); x.drawImage(img, 0, 0);
+    const at = (px, py) => { const [r, g, b] = x.getImageData(px, py, 1, 1).data; return b > 150 && r < 100 ? 'bleu' : r > 150 && b < 120 ? 'rouge' : `${r},${g},${b}`; };
+    const w = c.width; const h = c.height;
+    return { w, h, colors: [at(12, 12), at(w - 12, 12), at(12, h - 12), at(w - 12, h - 12), at(w >> 1, h >> 1)] };
+  }, dataUrl);
+
+  await test('cadrage : un carré centré proposé, seule la zone cadrée part à l’IA et devient la couverture', async () => {
+    fake.reply = () => tool({ reconnu: true, propositions: [{ ...WINGSPAN, nom: 'Boîte Bleue' }] });
+    fake.seen.length = 0;
+    await openCrop(`${TMP}/cible.png`);
+    assert.match(await text(page, '.crop__head'), /Cadre la boîte.*Tire les coins autour du jeu/s);
+    const initial = await page.$eval('.crop__frame', (f) => [f.style.left, f.style.top, f.style.width, f.style.height].map(parseFloat));
+    assert.deepEqual(initial.map((v) => Math.round(v)), [8, 8, 84, 84]);
+    assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('crop__frame')), true, 'le cadre a le focus');
+    // Au clavier, on serre le cadre exactement sur la boîte bleue (20 % → 80 %).
+    for (let i = 0; i < 12; i += 1) await page.keyboard.down('Shift'), await page.keyboard.press('ArrowLeft'), await page.keyboard.press('ArrowUp'), await page.keyboard.up('Shift');
+    for (let i = 0; i < 6; i += 1) await page.keyboard.press('ArrowRight'), await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.scan__note--ok');
+    assert.equal(await page.$('.modal--crop'), null);
+    const sent = `data:image/jpeg;base64,${fake.seen[0].body.messages[0].content[0].source.data}`;
+    const got = await sample(sent);
+    assert.ok(Math.abs(got.w - 600) <= 2 && Math.abs(got.h - 600) <= 2, `${got.w}×${got.h}`);
+    assert.deepEqual(got.colors, ['bleu', 'bleu', 'bleu', 'bleu', 'bleu'], 'rien du fond rouge n’est envoyé');
+    const preview = await page.$eval('[data-role="preview"] .cover__img', (i) => i.src);
+    assert.equal(preview, sent, 'la couverture est la zone cadrée');
+  });
+
+  await test('cadrage au doigt : un coin agrandit jusqu’au bord, l’intérieur déplace, sans sortir de la photo', async () => {
+    fake.seen.length = 0;
+    await openCrop(`${TMP}/cible.png`);
+    const box = async (sel) => page.$eval(sel, (el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: b.width, h: b.height }; });
+    const img = await box('.crop__img');
+    let f = await box('.crop__frame');
+    // Coin bas droit tiré bien au-delà de la photo : le cadre s'arrête au bord.
+    await page.mouse.move(f.r - 4, f.b - 4);
+    await page.mouse.down();
+    await page.mouse.move(f.r + 300, f.b + 300, { steps: 6 });
+    await page.mouse.up();
+    f = await box('.crop__frame');
+    assert.ok(Math.abs(f.r - img.r) < 1.5 && Math.abs(f.b - img.b) < 1.5, 'collé au bord bas droit');
+    // Intérieur glissé loin vers le haut à gauche : le cadre s'arrête au coin de la photo.
+    await page.mouse.move(f.l + f.w / 2, f.t + f.h / 2);
+    await page.mouse.down();
+    await page.mouse.move(f.l - 500, f.t - 500, { steps: 6 });
+    await page.mouse.up();
+    f = await box('.crop__frame');
+    assert.ok(Math.abs(f.l - img.l) < 1.5 && Math.abs(f.t - img.t) < 1.5, 'collé au bord haut gauche');
+    // Annuler : rien n'est envoyé, la fiche reste vide.
+    await page.click('.modal--crop [data-act="cancel"]');
+    assert.equal(await page.$('.modal--crop'), null);
+    assert.equal(fake.seen.length, 0);
+    assert.equal(await text(page, '[data-role="scan-status"]'), '');
+    assert.equal((await values()).name, '');
+  });
+
+  await test('Échap ferme le cadrage sans rien envoyer ; la page redevient utilisable', async () => {
+    fake.seen.length = 0;
+    await openCrop(`${TMP}/boite.jpg`);
+    assert.equal(await page.$eval('#app', (n) => n.inert), true, 'la page derrière est inactive');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.$('.modal--crop'), null);
+    assert.equal(fake.seen.length, 0);
+    assert.equal(await page.$eval('#app', (n) => n.inert), false);
+  });
+
+  await test('cadrage sur téléphone : tout tient à l’écran, accessible en clair et en sombre', async () => {
+    const problems = [];
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+    for (const scheme of ['light', 'dark']) {
+      await page.evaluate((t) => localStorage.setItem('rollup.theme', t), scheme);
+      await openCrop(`${TMP}/boite.jpg`);
+      const fit = await page.evaluate(() => {
+        const ok = document.querySelector('.modal--crop [data-act="ok"]').getBoundingClientRect();
+        const im = document.querySelector('.crop__img').getBoundingClientRect();
+        return { okBottom: ok.bottom, vh: innerHeight, imgW: im.width, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+      });
+      if (fit.okBottom > fit.vh) problems.push(`${scheme} : bouton Analyser hors de l’écran`);
+      if (fit.imgW < 250) problems.push(`${scheme} : photo trop petite (${fit.imgW} px)`);
+      if (fit.overflow > 0) problems.push(`${scheme} : la page dépasse`);
+      if (scheme === 'light') {
+        // Au doigt : le coin haut gauche tiré vers l'intérieur réduit le cadre.
+        const before = await page.$eval('.crop__frame', (el) => el.getBoundingClientRect().toJSON());
+        await page.touchscreen.touchStart(before.left + 4, before.top + 4);
+        await page.touchscreen.touchMove(before.left + 60, before.top + 60);
+        await page.touchscreen.touchMove(before.left + 80, before.top + 80);
+        await page.touchscreen.touchEnd();
+        const after = await page.$eval('.crop__frame', (el) => el.getBoundingClientRect().toJSON());
+        if (!(after.width < before.width - 50 && Math.abs(after.right - before.right) < 1.5)) {
+          problems.push(`toucher : le coin n’a pas suivi le doigt (${Math.round(before.width)} → ${Math.round(after.width)} px)`);
+        }
+      }
+      await page.addScriptTag({ content: AXE });
+      const v = await page.evaluate(async () => (await window.axe.run('.modal--crop', { resultTypes: ['violations'] })).violations
+        .filter((x) => ['serious', 'critical'].includes(x.impact)).map((x) => `${x.id} (${x.nodes[0].target.join(' ')})`));
+      if (v.length) problems.push(`${scheme} : ${v.join(', ')}`);
+      await page.keyboard.press('Escape');
+    }
+    await page.setViewport({ width: 1200, height: 900 });
+    await page.evaluate(() => localStorage.setItem('rollup.theme', 'light'));
+    assert.deepEqual(problems, []);
   });
 
   await test('téléphone et accessibilité : panneau de scan et résultats, clair et sombre', async () => {

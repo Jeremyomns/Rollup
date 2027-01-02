@@ -62,7 +62,7 @@ rollup/
 │   ├── bgg.js                 Import de la collection BoardGameGeek (export CSV)
 │   ├── seed.js                Les 12 jeux de démonstration (marqués « démo »)
 │   ├── state.js               État d'interface partagé (filtres, tri, dernier tirage)
-│   ├── ui/                    dom.js, filters.js, dice.js, cards.js, theme.js, demo.js,
+│   ├── ui/                    dom.js, filters.js, dice.js, cards.js, theme.js, demo.js, crop-dialog.js,
 │   │                          plays.js (listes, classement), play-dialog.js (« On y a joué »)
 │   └── pages/                 home.js, library.js, form.js, detail.js, plays.js, settings.js
 ├── server/                    SERVEUR (exécuté dans le conteneur)
@@ -78,7 +78,8 @@ rollup/
 │   ├── collection.test.mjs    19 tests : couvertures, migration 0.3 → 0.4, démo, import BGG
 │   ├── jeu.test.mjs           7 tests : « déjà joué », poids du tirage, statistiques d'un jeu
 │   ├── scan.test.mjs          9 tests du scan, contre un faux serveur Anthropic
-│   └── e2e/scenarios.mjs      58 scénarios dans Chrome (plusieurs appareils, accessibilité)
+│   ├── cadrage.test.mjs       4 tests du cadre de la photo
+│   └── e2e/scenarios.mjs      63 scénarios dans Chrome (plusieurs appareils, accessibilité)
 ├── .github/workflows/
 │   └── image.yml              Teste l'image comme sur le NAS, puis la publie à chaque version
 ├── Dockerfile
@@ -109,7 +110,7 @@ recopie et rangement des couvertures au démarrage, import BoardGameGeek et jeux
 la démarre **avec `docker-compose.nas.yml`** (dossier de données appartenant à `1000:10`),
 vérifie l'interface et l'API, recrée le conteneur pour s'assurer que les données restent,
 et contrôle que le message d'aide s'affiche quand la ligne `user` est fausse. Il lance aussi les
-58 scénarios Chrome : deux appareils sur le même serveur, mise à jour depuis une base 0.3,
+63 scénarios Chrome : deux appareils sur le même serveur, mise à jour depuis une base 0.3,
 import BGG, tirage, accessibilité (axe-core, clair et sombre), téléphone. puppeteer-core et
 axe-core ne servent qu'à ces tests : ils ne sont jamais copiés dans l'image.
 
@@ -122,7 +123,7 @@ Le NAS la télécharge : pas de SSH, pas de code à copier.
 
 1. Le même numéro doit figurer dans `package.json` (`"version"`) et à la fin de la ligne
    `image:` de [`docker-compose.nas.yml`](docker-compose.nas.yml).
-2. Sur GitHub : **Releases** → **Draft a new release** → étiquette `v0.6.1`
+2. Sur GitHub : **Releases** → **Draft a new release** → étiquette `v0.6.2`
    (même numéro, précédé d'un `v`), cible `main` → **Publish release**.
 3. Onglet **Actions** : « Tester et publier l'image » passe au vert en quelques minutes.
    La publication est refusée si les numéros ne concordent pas.
@@ -288,8 +289,11 @@ cas, le tirage reste dans les filtres et ne ressort pas deux fois de suite le m�
 résultat indique « Dernière partie il y a… » quand le jeu a déjà une partie notée.
 
 **Scan de la boîte par l'IA (facultatif).** Dans *Ajouter un jeu*, le bouton *Prendre la photo*
-ouvre l'appareil photo du téléphone (un simple champ fichier : ça marche aussi en http). La photo,
-réduite à 1000 px, part au NAS, qui l'envoie à l'API Claude d'Anthropic avec **sa** clé : le
+ouvre l'appareil photo du téléphone (un simple champ fichier : ça marche aussi en http ; un viseur
+en direct demanderait HTTPS). Un écran *Cadre la boîte* propose ensuite un cadre carré centré, à
+ajuster par les coins ou en le glissant (au clavier : flèches pour déplacer, Maj + flèches pour
+redimensionner, Entrée pour analyser, Échap pour annuler) ; seule la zone cadrée, réduite à 1000 px,
+part au NAS, qui l'envoie à l'API Claude d'Anthropic avec **sa** clé : le
 navigateur ne voit jamais la clé. L'IA renvoie le nom, l'année, les joueurs, la durée, la
 catégorie, la complexité et une courte description ; la fiche se remplit (champs surlignés tant
 qu'ils ne sont pas retouchés), la photo devient la couverture, et rien n'est enregistré avant que
