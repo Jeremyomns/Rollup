@@ -7,9 +7,37 @@ import { playersLabel, durationLabel, categoryLabel, complexityLabel, acceptsPla
 import { uiState } from '../state.js';
 import { qs, esc, icons, toast, confirmDialog, coverMarkup, badgeCategory, badgeComplexity } from '../ui/dom.js';
 import { navigate } from '../router.js';
-import { gameHistory, relativeDay, formatDate } from '../history.js';
+import { gameHistory, gameStats, relativeDay, formatDate } from '../history.js';
 import { openPlayDialog } from '../ui/play-dialog.js';
 import { playList } from '../ui/plays.js';
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n > 1 ? many : one}`;
+const number = (n) => n.toLocaleString('fr-FR', { maximumFractionDigits: 1 });
+const names = (list) => (list.length > 2
+  ? `${list.slice(0, -1).map((p) => p.name).join(', ')} et ${list.at(-1).name}`
+  : list.map((p) => p.name).join(' et '));
+
+/** Chiffres du jeu : seulement ceux que l'historique permet de donner. */
+function statsMarkup(st) {
+  const tiles = [
+    ['Parties', String(st.count), st.coop && st.versus ? `dont ${st.coop} en coopératif` : ''],
+    ['Dernière partie', relativeDay(st.lastDate), formatDate(st.lastDate)],
+  ];
+  if (st.champions.length) {
+    tiles.push([st.champions.length > 1 ? 'Les plus titrés' : 'Le plus titré', names(st.champions), plural(st.topWins, 'victoire')]);
+  }
+  if (st.best) tiles.push(['Score le plus haut', number(st.best.score), `${st.best.player.name} · ${formatDate(st.best.date)}`]);
+  if (st.avgPlayers) tiles.push(['Joueurs en moyenne', number(st.avgPlayers), '']);
+  if (st.coop) tiles.push(['Victoires collectives', `${st.coopWins} sur ${st.coop}`, st.coopWins ? `${Math.round((st.coopWins / st.coop) * 100)} %` : '']);
+  return `
+    <dl class="game-stats">
+      ${tiles.map(([label, value, note]) => `
+        <div class="game-stats__tile">
+          <dt>${esc(label)}</dt>
+          <dd><b>${esc(value)}</b>${note ? `<small>${esc(note)}</small>` : ''}</dd>
+        </div>`).join('')}
+    </dl>`;
+}
 
 export function renderDetail(root, params) {
   const game = store.getById(params.id);
@@ -25,6 +53,9 @@ export function renderDetail(root, params) {
   }
 
   const history = gameHistory(store.plays(), game.id);
+  const stats = gameStats(store.plays(), game.id, store.players());
+  // « Déjà joué » : une partie notée suffit ; sans partie notée, la case « avant Rollup » décide.
+  const played = store.isPlayed(game);
   const current = uiState.filters.players;
   const compatible = acceptsPlayers(game, current);
 
@@ -39,7 +70,7 @@ export function renderDetail(root, params) {
           ${badgeCategory(game)}
           ${badgeComplexity(game)}
           ${game.favorite ? `<span class="badge badge--accent">${icons.star} Favori</span>` : ''}
-          <span class="badge ${game.played ? '' : 'badge--outline'}">${game.played ? 'Déjà joué' : 'Jamais joué'}</span>
+          <span class="badge ${played ? '' : 'badge--outline'}">${played ? 'Déjà joué' : 'Jamais joué'}</span>
           ${game.demo ? '<span class="badge badge--outline" title="Jeu inventé, installé pour découvrir l’appli">Démo</span>' : ''}
           ${current !== null && !compatible ? `<span class="badge badge--outline">Incompatible avec ${current} joueur${current > 1 ? 's' : ''}</span>` : ''}
         </div>
@@ -68,9 +99,11 @@ export function renderDetail(root, params) {
           <button type="button" class="btn btn--ghost" data-action="favorite">
             ${icons.star} ${game.favorite ? 'Retirer des favoris' : 'Ajouter aux favoris'}
           </button>
-          <button type="button" class="btn btn--ghost" data-action="played">
+          ${history.count ? '' : `
+          <button type="button" class="btn btn--ghost" data-action="played"
+                  title="Pour un jeu déjà joué avant Rollup. Une partie notée compte d’office.">
             ${icons.check} Marquer comme ${game.played ? 'jamais joué' : 'déjà joué'}
-          </button>
+          </button>`}
           <button type="button" class="btn btn--danger" data-action="delete">${icons.trash} Supprimer</button>
         </div>
       </div>
@@ -79,10 +112,9 @@ export function renderDetail(root, params) {
     <section class="panel dash-card" data-role="game-history">
       <div class="dash-card__head">
         <h2 class="panel__title">${icons.history} Parties de ce jeu</h2>
-        <span class="field__hint" style="margin:0">${history.count
-          ? `${history.count} partie${history.count > 1 ? 's' : ''} · dernière ${esc(relativeDay(history.lastDate))} (${esc(formatDate(history.lastDate))})`
-          : 'Jamais noté'}</span>
+        ${history.count ? '' : '<span class="field__hint" style="margin:0">Jamais noté</span>'}
       </div>
+      ${history.count ? statsMarkup(stats) : ''}
       ${history.count
         ? playList(history.plays.slice(0, 8), { players: store.players(), games: store.getAll(), showGame: false })
         : '<p class="dash-empty">Aucune partie notée pour ce jeu. Appuie sur « On y a joué » après votre prochaine partie.</p>'}
@@ -107,7 +139,7 @@ export function renderDetail(root, params) {
     renderDetail(root, params); // re-rendu local pour refléter le changement
   }));
 
-  qs('[data-action="played"]', root).addEventListener('click', safely(async () => {
+  qs('[data-action="played"]', root)?.addEventListener('click', safely(async () => {
     const updated = await store.togglePlayed(game.id);
     toast(updated.played ? 'Marqué comme déjà joué.' : 'Marqué comme jamais joué.', 'success');
     renderDetail(root, params);

@@ -10,9 +10,7 @@
    ============================================================= */
 
 import { normalizeGame } from './model.js';
-import {
-  normalizePlayer, validatePlayer, normalizePlay, validatePlay, sortPlayers, sortPlays, winnersFromScores,
-} from './history.js';
+import { normalizePlayer, validatePlayer, normalizePlay, validatePlay, sortPlayers, sortPlays, winnersFromScores, lastPlayedByGame, hasBeenPlayed } from './history.js';
 
 const KEYS = {
   games: 'rollup.games.v1',
@@ -223,6 +221,13 @@ export function createStore(initialAdapter = null) {
     else local();
   }
 
+  /** Date de la dernière partie de chaque jeu, recalculée seulement si l'historique a changé. */
+  let lastCache = { plays: null, map: new Map() };
+  function lastPlayed() {
+    if (lastCache.plays !== data.plays) lastCache = { plays: data.plays, map: lastPlayedByGame(data.plays) };
+    return lastCache.map;
+  }
+
   /** Ajoute ou remplace un élément en mémoire, après écriture réussie. */
   function keep(coll, item) {
     const others = data[coll].filter((x) => x.id !== item.id);
@@ -301,6 +306,19 @@ export function createStore(initialAdapter = null) {
       return g ? this.update(id, { favorite: !g.favorite }) : null;
     },
 
+    /* ----- « Déjà joué », d'après l'historique (0.5.0) ----- */
+    /** Map(gameId → date de la dernière partie notée). */
+    lastPlayed,
+    /** Date de la dernière partie notée d'un jeu, ou null. */
+    lastPlayedOf(id) { return lastPlayed().get(id) ?? null; },
+    /** Déjà joué : une partie notée, ou la case « Déjà joué avant Rollup ». */
+    isPlayed(game) { return hasBeenPlayed(game, lastPlayed()); },
+    /** Même règle, prête à passer aux filtres. */
+    isPlayedFn() { const last = lastPlayed(); return (game) => hasBeenPlayed(game, last); },
+    /** Tirage qui favorise les jeux oubliés (réglage de la bibliothèque, actif d'office). */
+    weightedDraw() { return this.getMeta('weightedDraw', true) !== false; },
+
+    /** Case « Déjà joué avant Rollup » (les parties notées comptent d'office). */
     async togglePlayed(id) {
       const g = this.getById(id);
       return g ? this.update(id, { played: !g.played }) : null;
@@ -475,11 +493,8 @@ export function createStore(initialAdapter = null) {
 
       await adapter.put('plays', play);
       keep('plays', play);
-      if (game && !game.played) {
-        await this.update(game.id, { played: true }); // notifie aussi
-      } else {
-        notify();
-      }
+      // « Déjà joué » se déduit désormais des parties : la case du jeu n'est plus touchée.
+      notify();
       return play;
     },
 

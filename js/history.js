@@ -230,6 +230,115 @@ export function gameHistory(plays, gameId) {
   return { count: own.length, lastDate: own[0]?.date ?? null, plays: own };
 }
 
+/* ---------- « Déjà joué » et tirage (0.5.0) ---------- */
+
+/** Date de la dernière partie notée de chaque jeu : Map(gameId → 'AAAA-MM-JJ'). */
+export function lastPlayedByGame(plays) {
+  const last = new Map();
+  for (const p of plays) {
+    if (!last.has(p.gameId) || p.date > last.get(p.gameId)) last.set(p.gameId, p.date);
+  }
+  return last;
+}
+
+/**
+ * Un jeu est « déjà joué » s'il a une partie notée dans Rollup,
+ * ou si sa case « Déjà joué avant Rollup » est cochée.
+ */
+export const hasBeenPlayed = (game, last) => Boolean(game.played || last.has(game.id));
+
+/**
+ * Poids d'un jeu dans le tirage qui favorise les jeux oubliés.
+ * Joué aujourd'hui : 1 ; puis +1 tous les 45 jours, jusqu'à 5 (6 mois et plus).
+ * Jamais joué : 5. Joué avant Rollup sans partie notée : 4 (ancienneté inconnue).
+ * Aucun poids n'est nul : tous les jeux restent possibles.
+ */
+export const DRAW_WEIGHT = { min: 1, max: 5, daysPerStep: 45, playedBeforeRollup: 4 };
+
+export function drawWeight(game, lastDate, now = new Date()) {
+  if (!lastDate) return game.played ? DRAW_WEIGHT.playedBeforeRollup : DRAW_WEIGHT.max;
+  const days = Math.max(0, daysBetween(lastDate, todayISO(now)));
+  return Math.min(DRAW_WEIGHT.max, DRAW_WEIGHT.min + days / DRAW_WEIGHT.daysPerStep);
+}
+
+/**
+ * Tirage parmi une liste déjà filtrée. Avec `weighted`, chaque jeu a une chance
+ * proportionnelle à son poids ; sinon, même chance pour tous.
+ * `excludeId` évite de ressortir deux fois de suite le même jeu (sauf s'il est seul).
+ */
+export function pickGame(candidates, {
+  weighted = false, last = new Map(), excludeId = null, now = new Date(), random = Math.random,
+} = {}) {
+  if (!candidates.length) return null;
+  const pool = excludeId && candidates.length > 1 ? candidates.filter((g) => g.id !== excludeId) : candidates;
+  if (!weighted) return pool[Math.floor(random() * pool.length)];
+  const weights = pool.map((g) => drawWeight(g, last.get(g.id), now));
+  let target = random() * weights.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < pool.length; i += 1) {
+    target -= weights[i];
+    if (target < 0) return pool[i];
+  }
+  return pool[pool.length - 1];
+}
+
+/* ---------- Statistiques d'un jeu ---------- */
+
+/**
+ * Chiffres d'un jeu tirés de son historique.
+ * @returns {{ count, versus, coop, coopWins, lastDate, avgPlayers, champions, topWins, best }}
+ *   champions : joueurs les plus titrés (plusieurs en cas d'égalité), topWins leur nombre de victoires ;
+ *   best : meilleur score { score, player, date } ou null.
+ */
+export function gameStats(plays, gameId, players) {
+  const byId = new Map(players.map((p) => [p.id, p]));
+  const own = plays.filter((p) => p.gameId === gameId);
+  const wins = new Map();
+  let best = null;
+  let seats = 0;
+  let counted = 0;
+  let coop = 0;
+  let coopWins = 0;
+  let lastDate = null;
+
+  for (const play of own) {
+    if (!lastDate || play.date > lastDate) lastDate = play.date;
+    if (play.playerIds.length) { seats += play.playerIds.length; counted += 1; }
+    if (play.mode === MODES.coop) {
+      coop += 1;
+      if (play.coopResult === 'win') coopWins += 1;
+      continue;
+    }
+    for (const id of play.winnerIds) {
+      if (byId.has(id)) wins.set(id, (wins.get(id) ?? 0) + 1);
+    }
+    for (const [id, score] of Object.entries(play.scores ?? {})) {
+      const n = Number(score);
+      if (!byId.has(id) || !Number.isFinite(n)) continue;
+      if (!best || n > best.score || (n === best.score && play.date < best.date)) {
+        best = { score: n, player: byId.get(id), date: play.date };
+      }
+    }
+  }
+
+  const topWins = Math.max(0, ...wins.values());
+  const champions = topWins
+    ? [...wins.entries()].filter(([, n]) => n === topWins).map(([id]) => byId.get(id))
+      .sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }))
+    : [];
+
+  return {
+    count: own.length,
+    versus: own.length - coop,
+    coop,
+    coopWins,
+    lastDate,
+    avgPlayers: counted ? seats / counted : null,
+    champions,
+    topWins,
+    best,
+  };
+}
+
 /* ---------- Dates lisibles ---------- */
 
 const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];

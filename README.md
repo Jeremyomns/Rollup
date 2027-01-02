@@ -9,6 +9,7 @@ et laisser le hasard trancher avec le bouton **« Trouve-moi un jeu »**.
   la bibliothèque est rangée dans une base SQLite sur le NAS, **commune à tous les appareils**
 - **Historique des parties** et **classement entre amis** : « On y a joué » en quelques touches
 - Accueil en dashboard : le tirage au sort, les dernières parties et le classement
+- **Tirage qui favorise les jeux oubliés** (réglable) et **statistiques** sur la fiche de chaque jeu
 - **Mode sombre** automatique (suit l'appareil), forçable depuis l'en-tête
 - Sauvegardes automatiques quotidiennes, import/export JSON (historique compris) et CSV
 - Responsive : grille de 3 cartes par ligne sur ordinateur, 2 sur mobile
@@ -43,7 +44,8 @@ Ils se suppriment en un clic depuis **Paramètres → Tout supprimer** (ils ne r
 rollup/
 ├── index.html                 Coquille de l'application (en-tête, nav, conteneur)
 ├── manifest.webmanifest       Installation sur l'écran d'accueil mobile
-├── package.json               Version de l'appli et commandes (aucune dépendance)
+├── package.json               Version de l'appli et commandes (aucune dépendance pour l'appli ;
+│                              puppeteer-core et axe-core pour les seuls tests Chrome)
 ├── css/
 │   └── styles.css             Feuille de style unique (variables de design en haut)
 ├── assets/
@@ -52,7 +54,8 @@ rollup/
 │   ├── app.js                 Point d'entrée : données, premier lancement, routeur
 │   ├── router.js              Routeur par hash (#/...)
 │   ├── model.js               LOGIQUE MÉTIER des jeux : référentiels, validation, filtres, tirage
-│   ├── history.js             LOGIQUE MÉTIER des parties : joueurs, validation, classement, dates
+│   ├── history.js             LOGIQUE MÉTIER des parties : joueurs, classement, « déjà joué »,
+│   │                          poids du tirage, statistiques d'un jeu, dates
 │   ├── store.js               DONNÉES : adaptateurs NAS (API) et local (LocalStorage)
 │   ├── io.js                  Import/export JSON et CSV, redimensionnement des images
 │   ├── bgg.js                 Import de la collection BoardGameGeek (export CSV)
@@ -70,7 +73,9 @@ rollup/
 │   ├── logic.test.mjs         29 tests de la logique des jeux (filtres, tirage, CSV)
 │   ├── history.test.mjs       12 tests des parties et du classement
 │   ├── server.test.mjs        15 tests du serveur (API, sauvegardes, sécurité des fichiers)
-│   └── collection.test.mjs    19 tests : couvertures, migration 0.3 → 0.4, démo, import BGG
+│   ├── collection.test.mjs    19 tests : couvertures, migration 0.3 → 0.4, démo, import BGG
+│   ├── jeu.test.mjs           7 tests : « déjà joué », poids du tirage, statistiques d'un jeu
+│   └── e2e/scenarios.mjs      50 scénarios dans Chrome (plusieurs appareils, accessibilité)
 ├── .github/workflows/
 │   └── image.yml              Teste l'image comme sur le NAS, puis la publie à chaque version
 ├── Dockerfile
@@ -85,7 +90,8 @@ qui choisit l'adaptateur (NAS ou local) au démarrage.
 ## 3. Tests
 
 ```bash
-npm test
+npm test                  # logique et serveur, sans rien installer
+npm ci && npm run test:e2e   # scénarios dans Chrome (Chrome du système, ou CHROME_PATH)
 ```
 
 Couvre les bornes des tranches de durée, la combinaison des filtres, la règle
@@ -99,7 +105,10 @@ recopie et rangement des couvertures au démarrage, import BoardGameGeek et jeux
 À chaque envoi sur GitHub, le circuit `image.yml` relance ces tests, construit l'image,
 la démarre **avec `docker-compose.nas.yml`** (dossier de données appartenant à `1000:10`),
 vérifie l'interface et l'API, recrée le conteneur pour s'assurer que les données restent,
-et contrôle que le message d'aide s'affiche quand la ligne `user` est fausse.
+et contrôle que le message d'aide s'affiche quand la ligne `user` est fausse. Il lance aussi les
+50 scénarios Chrome : deux appareils sur le même serveur, mise à jour depuis une base 0.3,
+import BGG, tirage, accessibilité (axe-core, clair et sombre), téléphone. puppeteer-core et
+axe-core ne servent qu'à ces tests : ils ne sont jamais copiés dans l'image.
 
 ## 4. NAS UGREEN (UGOS Pro), sans terminal
 
@@ -110,7 +119,7 @@ Le NAS la télécharge : pas de SSH, pas de code à copier.
 
 1. Le même numéro doit figurer dans `package.json` (`"version"`) et à la fin de la ligne
    `image:` de [`docker-compose.nas.yml`](docker-compose.nas.yml).
-2. Sur GitHub : **Releases** → **Draft a new release** → étiquette `v0.4.2`
+2. Sur GitHub : **Releases** → **Draft a new release** → étiquette `v0.5.0`
    (même numéro, précédé d'un `v`), cible `main` → **Publish release**.
 3. Onglet **Actions** : « Tester et publier l'image » passe au vert en quelques minutes.
    La publication est refusée si les numéros ne concordent pas.
@@ -255,6 +264,23 @@ un compteur qui change à chaque écriture) : la bibliothèque n'est retélécha
 changé, et l'écran n'est redessiné que dans ce cas. L'interface et l'API sont compressées (gzip).
 
 **Mode sombre** : le choix (automatique, clair, sombre) est propre à chaque appareil.
+
+**« Déjà joué »** se déduit de l'historique : un jeu avec au moins une partie notée est
+« déjà joué », et le redevient « jamais joué » si ses parties sont supprimées. La case
+*Déjà joué avant Rollup* du formulaire sert aux parties jouées avant l'appli (l'import BGG la
+coche si BGG compte des parties). Noter une partie ne coche plus cette case.
+
+**Tirage.** Réglage Paramètres → *Favoriser les jeux pas sortis depuis longtemps*, actif
+d'office et commun à tous les appareils (`weightedDraw` dans les métadonnées). Chaque jeu a un
+poids : 1 s'il est sorti aujourd'hui, +1 tous les 45 jours, jusqu'à 5 (six mois et plus) ;
+5 s'il n'a jamais été joué, 4 s'il n'a été joué qu'avant Rollup. Sa chance est proportionnelle
+à son poids : aucun jeu n'est exclu. Désactivé, tous les jeux ont la même chance. Dans les deux
+cas, le tirage reste dans les filtres et ne ressort pas deux fois de suite le même jeu. Le
+résultat indique « Dernière partie il y a… » quand le jeu a déjà une partie notée.
+
+**Fiche d'un jeu.** Le bloc *Parties de ce jeu* donne, dès la première partie : nombre de
+parties (dont coopératives), dernière partie, joueur le plus titré (plusieurs en cas
+d'égalité), score le plus haut, nombre moyen de joueurs, et bilan des parties coopératives.
 
 **Pas de mot de passe** : toute personne sur ton réseau qui connaît l'adresse peut consulter et
 modifier la bibliothèque. C'est voulu pour cette version (usage à la maison).

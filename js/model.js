@@ -246,8 +246,12 @@ export function acceptsPlayers(game, count) {
   return game.minPlayers <= count && count <= game.maxPlayers;
 }
 
-/** Un jeu passe-t-il tous les filtres actifs ? (ET entre les groupes) */
-export function matchesFilters(game, filters) {
+/**
+ * Un jeu passe-t-il tous les filtres actifs ? (ET entre les groupes)
+ * `isPlayed(game)` dit si le jeu a déjà été joué : par défaut la case du jeu,
+ * l'appli passe celle qui tient compte de l'historique des parties.
+ */
+export function matchesFilters(game, filters, isPlayed = (g) => g.played) {
   const f = { ...emptyFilters(), ...filters };
 
   const term = f.search.trim().toLowerCase();
@@ -264,14 +268,17 @@ export function matchesFilters(game, filters) {
   if (f.categories.length && !f.categories.includes(game.category)) return false;
   if (f.complexities.length && !f.complexities.includes(game.complexity)) return false;
   if (f.favoritesOnly && !game.favorite) return false;
-  if (f.played === 'played' && !game.played) return false;
-  if (f.played === 'never' && game.played) return false;
+  if (f.played !== 'all') {
+    const played = isPlayed(game);
+    if (f.played === 'played' && !played) return false;
+    if (f.played === 'never' && played) return false;
+  }
 
   return true;
 }
 
-export function filterGames(games, filters) {
-  return games.filter((g) => matchesFilters(g, filters));
+export function filterGames(games, filters, isPlayed) {
+  return games.filter((g) => matchesFilters(g, filters, isPlayed));
 }
 
 export function sortGames(games, sortBy = 'recent') {

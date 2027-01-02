@@ -487,6 +487,11 @@ button.chip__label { font: inherit; font-size: .85rem; font-weight: 600; }
 }
 .draw-result__actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1.2rem; }
 .draw-result__desc .clamp__text { color: var(--text-soft); }
+.draw-result__last {
+  display: flex; align-items: center; gap: .35rem;
+  margin: -.35rem 0 .7rem; font-size: .84rem; color: var(--text-soft);
+}
+.draw-result__last svg { flex: none; width: 15px; height: 15px; fill: currentColor; }
 
 /* Texte long replié à quelques lignes, avec « Afficher plus » */
 .clamp__text {
@@ -704,6 +709,9 @@ button.chip__label { font: inherit; font-size: .85rem; font-weight: 600; }
 .steps a, .detail__bgg { text-decoration: underline; text-underline-offset: .15em; }
 
 .modal__option { margin-top: 1rem; }
+.settings-switch { margin: .2rem 0 .5rem; }
+.switch-field { margin-bottom: 1rem; }
+.settings-switch b { font-weight: 600; }
 .field__optional { font-weight: 500; color: var(--text-faint); }
 .detail__year { font-weight: 500; color: var(--text-faint); }
 .detail__bgg { display: inline-flex; align-items: center; gap: .25rem; font-weight: 600; }
@@ -773,6 +781,16 @@ a.play__game:hover { color: var(--primary-text); }
 .play__score { font-size: .74rem; font-weight: 700; color: var(--text-faint); }
 .play__muted { color: var(--text-faint); font-style: italic; }
 .play__actions { display: flex; gap: .1rem; }
+/* Chiffres d'un jeu (fiche) */
+.game-stats {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .6rem;
+  margin: 0 0 1rem;
+}
+.game-stats__tile { padding: .65rem .8rem; border-radius: var(--radius-sm); background: var(--surface-2); min-width: 0; }
+.game-stats__tile dt { font-size: .74rem; font-weight: 600; color: var(--text-soft); }
+.game-stats__tile dd { margin: .15rem 0 0; }
+.game-stats__tile b { display: block; font-size: 1.05rem; color: var(--text); overflow-wrap: anywhere; }
+.game-stats__tile small { display: block; font-size: .74rem; color: var(--text-faint); }
 .ranking__note { margin: .65rem 0 0; font-size: .78rem; color: var(--text-faint); }
 .badge--win  { background: var(--cat-cooperation-bg); color: var(--cat-cooperation-fg); }
 .badge--loss { background: var(--danger-soft); color: var(--danger); }
