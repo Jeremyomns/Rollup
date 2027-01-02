@@ -1280,6 +1280,32 @@ console.log('\nCollection 0.4.0');
   });
 }
 
+console.log('\nÉcran d’accueil de l’iPhone (0.6.1)');
+await test('nom « Rollup » proposé, icône PNG trouvée partout où l’iPhone la cherche', async () => {
+  const { ctx, page } = await device(`${A}/#/`);
+  await page.waitForSelector('[data-action="draw"]');
+  assert.equal(await page.title(), 'Rollup', 'accueil : le nom proposé est « Rollup »');
+  await page.goto(`${A}/#/bibliotheque`, { waitUntil: 'networkidle0' });
+  assert.equal(await page.title(), 'Rollup · Ma bibliothèque', 'ailleurs aussi, « Rollup » en tête (lettre R en secours)');
+  const head = await page.evaluate(() => ({
+    title: document.querySelector('meta[name="apple-mobile-web-app-title"]')?.content,
+    capable: document.querySelector('meta[name="apple-mobile-web-app-capable"]')?.content,
+    icon: document.querySelector('link[rel="apple-touch-icon"]')?.getAttribute('href'),
+  }));
+  assert.deepEqual(head, { title: 'Rollup', capable: 'yes', icon: 'assets/icon-180.png' });
+  for (const p of ['/assets/icon-180.png', '/apple-touch-icon.png', '/apple-touch-icon-precomposed.png']) {
+    const res = await fetch(`${A}${p}`);
+    assert.equal(res.status, 200, p);
+    assert.equal(res.headers.get('content-type'), 'image/png', p);
+    const buf = Buffer.from(await res.arrayBuffer());
+    assert.equal(buf.readUInt32BE(16), 180, `${p} : 180 px de large`);
+  }
+  const manifest = await (await fetch(`${A}/manifest.webmanifest`)).json();
+  assert.equal(manifest.name, 'Rollup');
+  assert.ok(manifest.icons.length >= 3 && manifest.icons.every((i) => i.type === 'image/png'), 'aucune icône SVG, que l’iPhone ne sait pas utiliser');
+  await ctx.close();
+});
+
 console.log('\nPassage du mode local au NAS');
 await test('jeux restés dans le navigateur : transfert proposé puis effectué', async () => {
   const srvB = await startServer(4102, `${TMP}/b`);

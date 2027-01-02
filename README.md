@@ -122,7 +122,7 @@ Le NAS la télécharge : pas de SSH, pas de code à copier.
 
 1. Le même numéro doit figurer dans `package.json` (`"version"`) et à la fin de la ligne
    `image:` de [`docker-compose.nas.yml`](docker-compose.nas.yml).
-2. Sur GitHub : **Releases** → **Draft a new release** → étiquette `v0.6.0`
+2. Sur GitHub : **Releases** → **Draft a new release** → étiquette `v0.6.1`
    (même numéro, précédé d'un `v`), cible `main` → **Publish release**.
 3. Onglet **Actions** : « Tester et publier l'image » passe au vert en quelques minutes.
    La publication est refusée si les numéros ne concordent pas.
@@ -267,6 +267,12 @@ un compteur qui change à chaque écriture) : la bibliothèque n'est retélécha
 changé, et l'écran n'est redessiné que dans ce cas. L'interface et l'API sont compressées (gzip).
 
 **Mode sombre** : le choix (automatique, clair, sombre) est propre à chaque appareil.
+
+**Écran d'accueil de l'iPhone.** Safari → Partager → *Sur l'écran d'accueil* propose le nom
+« Rollup » et l'icône PNG de 180 px (`assets/icon-180.png`, aussi servie à `/apple-touch-icon.png`,
+où l'iPhone la cherche d'office). Les titres de page commencent tous par « Rollup ». L'iPhone
+garde en mémoire l'icône d'un site : après un changement, supprimer l'icône de l'écran d'accueil,
+effacer les données du site dans Réglages › Safari, puis l'ajouter à nouveau.
 
 **« Déjà joué »** se déduit de l'historique : un jeu avec au moins une partie notée est
 « déjà joué », et le redevient « jamais joué » si ses parties sont supprimées. La case

@@ -58,7 +58,9 @@ function renderCurrent() {
     const params = {};
     (route.keys ?? []).forEach((key, i) => { params[key] = decodeURIComponent(match[i + 1]); });
 
-    document.title = `${route.title} · Rollup`;
+    // « Rollup » en tête : c'est le nom proposé quand on ajoute l'appli à l'écran d'accueil
+    // (et la lettre de l'icône de secours, si l'iPhone n'en trouve aucune).
+    document.title = route.title === 'Accueil' ? 'Rollup' : `Rollup · ${route.title}`;
     markActiveNav(route.nav);
     root.innerHTML = '';
     route.view(root, params);
@@ -67,7 +69,7 @@ function renderCurrent() {
   }
 
   // Route inconnue : page 404 sobre
-  document.title = 'Page introuvable · Rollup';
+  document.title = 'Rollup · Page introuvable';
   markActiveNav('/');
   root.innerHTML = `
     <div class="panel" style="text-align:center">

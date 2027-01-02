@@ -1,5 +1,5 @@
 {
-  "name": "Rollup — ma ludothèque",
+  "name": "Rollup",
   "short_name": "Rollup",
   "description": "Catalogue personnel de jeux de société : filtres et tirage au sort.",
   "start_url": "./#/",
@@ -9,6 +9,12 @@
   "theme_color": "#4F46E5",
   "lang": "fr",
   "icons": [
+    {
+      "src": "assets/icon-180.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    },
     {
       "src": "assets/icon-192.png",
       "sizes": "192x192",
@@ -26,12 +32,7 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
-    },
-    {
-      "src": "assets/favicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
     }
-  ]
+  ],
+  "id": "./"
 }
